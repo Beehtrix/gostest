@@ -514,3 +514,15 @@ func TestMissingCommandsSkipsThoseTheHostWordsDifferently(t *testing.T) {
 		})
 	}
 }
+
+func TestRedirectIntoMissingDirectory(t *testing.T) {
+	for line, dir := range map[string]string{
+		"sh: 1: cannot create /nonexistent/x: Directory nonexistent": "/nonexistent",
+		"sh: can't create /nonexistent/x: nonexistent directory":     "/nonexistent",
+		"sh: 1: cannot create out/log.txt: Directory nonexistent":    "out",
+	} {
+		t.Run(line, func(t *testing.T) {
+			mustFind(t, explainStderr(line+"\n", 0, 2, dashCtx), KindMissingFile, "`"+dir+"`")
+		})
+	}
+}
