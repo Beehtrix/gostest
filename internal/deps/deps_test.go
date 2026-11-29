@@ -298,3 +298,26 @@ func TestWrapperOptionsWithSeparateValues(t *testing.T) {
 		}
 	}
 }
+
+func TestShellOptionGroupTakesValue(t *testing.T) {
+	tests := map[string][]string{
+		"bash -euo pipefail -c 'jq .'": {"bash", "jq"},
+		"bash -eo pipefail -c 'jq .'":  {"bash", "jq"},
+		"bash +eO extglob -c 'jq .'":   {"bash", "jq"},
+		"sh -o errexit -c 'jq .'":      {"sh", "jq"},
+	}
+	for script, want := range tests {
+		if got := Commands(script); !slices.Equal(got, want) {
+			t.Errorf("Commands(%q) = %v, want %v", script, got, want)
+		}
+	}
+}
+
+func TestScanFollowsScriptAfterShellOptionGroup(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "build.sh", "jq .\n", 0o644)
+	got := Scan("bash -euo pipefail build.sh", dir)
+	if want := []string{"bash", "jq"}; !slices.Equal(got, want) {
+		t.Errorf("Scan = %v, want %v", got, want)
+	}
+}

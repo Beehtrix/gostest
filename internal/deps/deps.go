@@ -815,7 +815,7 @@ func (p *parser) arg(i int) int {
 			if w[0] == '-' && !strings.HasPrefix(w, "--") && strings.ContainsRune(w[1:], 'c') {
 				p.shellC = true
 			}
-			if len(w) == 2 && (w[1] == 'o' || w[1] == 'O') {
+			if !strings.HasPrefix(w, "--") && (strings.HasSuffix(w, "o") || strings.HasSuffix(w, "O")) {
 				p.skipNext = true
 			}
 		default:
