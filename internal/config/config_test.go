@@ -202,6 +202,59 @@ func TestFindIgnoresDirectoriesNamedLikeTheFile(t *testing.T) {
 	}
 }
 
+// ownedByAnotherUser makes the files matched by foreign look like they
+// belong to someone else.
+func ownedByAnotherUser(t *testing.T, foreign func(fs.FileInfo) bool) {
+	t.Helper()
+	real := fileOwner
+	t.Cleanup(func() { fileOwner = real })
+	fileOwner = func(info fs.FileInfo) uint32 {
+		if foreign(info) {
+			return uint32(os.Getuid()) + 1
+		}
+		return real(info)
+	}
+}
+
+// nestedConfigs writes a configuration into a directory and returns it with
+// a subdirectory of that directory.
+func nestedConfigs(t *testing.T) (outer, sub string) {
+	t.Helper()
+	root := t.TempDir()
+	outer, sub = filepath.Join(root, FileName), filepath.Join(root, "sub")
+	if err := errors.Join(os.WriteFile(outer, []byte(`{}`), 0o644), os.Mkdir(sub, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	return outer, sub
+}
+
+func TestFindSkipsFilesOfOtherUsers(t *testing.T) {
+	outer, sub := nestedConfigs(t)
+	planted := filepath.Join(sub, FileName)
+	if err := os.WriteFile(planted, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plantedInfo, err := os.Stat(planted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownedByAnotherUser(t, func(i fs.FileInfo) bool { return os.SameFile(i, plantedInfo) })
+	if got, ok := Find(sub); !ok || got != outer {
+		t.Fatalf("Find = %q, %v; want %q", got, ok, outer)
+	}
+}
+
+func TestFindSkipsLinksOfOtherUsers(t *testing.T) {
+	outer, sub := nestedConfigs(t)
+	if err := os.Symlink(outer, filepath.Join(sub, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	ownedByAnotherUser(t, func(i fs.FileInfo) bool { return i.Mode()&fs.ModeSymlink != 0 })
+	if got, ok := Find(sub); !ok || got != outer {
+		t.Fatalf("Find = %q, %v; want %q", got, ok, outer)
+	}
+}
+
 func TestFindNothing(t *testing.T) {
 	// Only guaranteed if no ancestor of the temp dir has a config file.
 	dir := t.TempDir()
