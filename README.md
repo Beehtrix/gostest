@@ -179,7 +179,8 @@ container engine could not run, `130` interrupted.
 ### Configuration
 
 A `.gostest.json` in the working directory or any parent directory sets
-project defaults. Command line flags take precedence.
+project defaults. Command line flags take precedence. Files owned by another
+user (except root) are skipped; name one with `--config` to use it anyway.
 
 ```json
 {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/emre-tiryaki/gostest/internal/distro"
@@ -281,8 +282,18 @@ func (c Config) validate() error {
 	return nil
 }
 
+// fileOwner returns the ID of the user who owns a file; replaced in tests.
+var fileOwner = func(info fs.FileInfo) uint32 { return info.Sys().(*syscall.Stat_t).Uid }
+
+// trusted reports whether the current user or root owns the file.
+func trusted(info fs.FileInfo) bool {
+	uid := fileOwner(info)
+	return uid == 0 || uid == uint32(os.Getuid())
+}
+
 // Find looks for FileName in dir and then in each parent directory, and
-// returns the nearest one.
+// returns the nearest one. Files and symlinks of other users are skipped:
+// anyone can plant one in a shared directory such as /tmp.
 func Find(dir string) (string, bool) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -290,8 +301,10 @@ func Find(dir string) (string, bool) {
 	}
 	for {
 		p := filepath.Join(dir, FileName)
-		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
-			return p, true
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && trusted(info) {
+			if link, err := os.Lstat(p); err == nil && trusted(link) {
+				return p, true
+			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
