@@ -530,9 +530,9 @@ func commandList(cmds []string) string {
 // working directory (path and contents), timeout and mounted host tools
 // (where and with which contents).
 func cacheKey(opts Options, env backend.Environment) string {
-	// The first part changes with the layout of cachedResult, so entries
-	// stored in another layout are not read.
-	parts := []string{"result-v2", env.ImageID, opts.Command, opts.Dir, opts.Fingerprint, opts.Timeout.String()}
+	// The first part changes with the layout of cachedResult and with how
+	// containers run, so older entries are not read.
+	parts := []string{"result-v3", env.ImageID, opts.Command, opts.Dir, opts.Fingerprint, opts.Timeout.String()}
 	for _, m := range env.Mounts {
 		parts = append(parts, "mount", m.Target, m.Hash)
 	}
