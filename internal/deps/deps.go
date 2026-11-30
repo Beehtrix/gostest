@@ -286,7 +286,7 @@ func (l *lexer) run() {
 			l.emit(token{op: "\n"})
 		case c == '(' && l.peek(1) == '(':
 			// Arithmetic command: (( i++ )).
-			inner, end := balanced(l.s, l.i+1, '(', ')')
+			inner, end := balanced(l.s, l.i+1, '(', ')', false)
 			l.scanText(inner)
 			l.i = end
 			l.emit(token{word: "((", dynamic: true})
@@ -393,7 +393,7 @@ loop:
 				break loop
 			}
 			// Array assignment: a=(x y).
-			inner, end := balanced(l.s, l.i+1, '(', ')')
+			inner, end := balanced(l.s, l.i+1, '(', ')', false)
 			l.scanText(inner)
 			b.WriteString("(" + inner + ")")
 			l.i = end
@@ -402,7 +402,7 @@ loop:
 				break loop
 			}
 			// Process substitution: <(cmd).
-			inner, end := balanced(l.s, l.i+2, '(', ')')
+			inner, end := balanced(l.s, l.i+2, '(', ')', false)
 			l.subs = append(l.subs, inner)
 			t.dynamic = true
 			l.i = end
@@ -427,7 +427,7 @@ loop:
 			l.i++
 			l.doubleQuoted(&b, &t)
 		case c == '$':
-			l.dollar(&b, &t)
+			l.dollar(&b, &t, false)
 		case c == '`':
 			l.backtick()
 			t.dynamic = true
@@ -462,7 +462,7 @@ func (l *lexer) doubleQuoted(b *strings.Builder, t *token) {
 			}
 			l.i = min(l.i+2, len(l.s))
 		case '$':
-			l.dollar(b, t)
+			l.dollar(b, t, true)
 		case '`':
 			l.backtick()
 			t.dynamic = true
@@ -477,20 +477,26 @@ func isNameChar(c byte) bool {
 	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
-// dollar handles the expansion starting at l.s[l.i] == '$'.
-func (l *lexer) dollar(b *strings.Builder, t *token) {
+// quotedDefaultRe matches the start of an expansion whose word, inside
+// double quotes, takes ' literally: "${x:-can't}".
+var quotedDefaultRe = regexp.MustCompile(`^\$\{[A-Za-z0-9_@*#?!]+:?[-=?+]`)
+
+// dollar handles the expansion starting at l.s[l.i] == '$'. quoted is set
+// inside double quotes.
+func (l *lexer) dollar(b *strings.Builder, t *token, quoted bool) {
 	n := l.peek(1)
 	switch {
 	case n == '(' && l.peek(2) == '(':
-		inner, end := balanced(l.s, l.i+2, '(', ')')
+		inner, end := balanced(l.s, l.i+2, '(', ')', false)
 		l.scanText(inner)
 		t.dynamic, l.i = true, end
 	case n == '(':
-		inner, end := balanced(l.s, l.i+2, '(', ')')
+		inner, end := balanced(l.s, l.i+2, '(', ')', false)
 		l.subs = append(l.subs, inner)
 		t.dynamic, l.i = true, end
 	case n == '{':
-		inner, end := balanced(l.s, l.i+2, '{', '}')
+		literal := quoted && quotedDefaultRe.MatchString(l.s[l.i:])
+		inner, end := balanced(l.s, l.i+2, '{', '}', literal)
 		l.scanText(inner)
 		t.dynamic, l.i = true, end
 	case n == '\'':
@@ -546,7 +552,7 @@ func (l *lexer) scanText(text string) {
 		case '\\':
 			sub.i += 2
 		case '$':
-			sub.dollar(&b, &t)
+			sub.dollar(&b, &t, false)
 		case '`':
 			sub.backtick()
 		default:
@@ -557,16 +563,21 @@ func (l *lexer) scanText(text string) {
 }
 
 // balanced returns the text from start up to the close matching an open
-// before start, and the index after that close; quotes are respected. An
-// unterminated text runs to the end of s.
-func balanced(s string, start int, open, close byte) (string, int) {
+// before start, and the index after that close; quotes are respected, and
+// so are comments between parentheses. With literalQuote, ' is an ordinary
+// character. An unterminated text runs to the end of s.
+func balanced(s string, start int, open, close byte, literalQuote bool) (string, int) {
 	start = min(start, len(s))
 	depth := 1
 	for j := start; j < len(s); j++ {
 		switch c := s[j]; {
 		case c == '\\':
 			j++
-		case c == '\'':
+		case c == '#' && open == '(' && (j == start || strings.IndexByte(" \t\n;&|(", s[j-1]) >= 0):
+			for j+1 < len(s) && s[j+1] != '\n' {
+				j++
+			}
+		case c == '\'' && !literalQuote:
 			if e := strings.IndexByte(s[j+1:], '\''); e >= 0 {
 				j += e + 1
 			} else {
@@ -848,7 +859,7 @@ func (p *parser) arg(i int) int {
 func findCheckers(src string) []string {
 	var out []string
 	for _, m := range funcDefRe.FindAllStringSubmatchIndex(src, -1) {
-		body, _ := balanced(src, m[1], '{', '}')
+		body, _ := balanced(src, m[1], '{', '}', false)
 		if lookupRe.MatchString(body) {
 			out = append(out, src[m[2]:m[3]])
 		}
