@@ -20,6 +20,10 @@ func main() {
 		signals = append(signals, syscall.SIGHUP)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	// The first signal cancels the run; a second Ctrl-C or SIGTERM must not
+	// wait for the shutdown. SIGHUP stays caught: closing a terminal can
+	// send it twice.
+	context.AfterFunc(ctx, func() { signal.Reset(os.Interrupt, syscall.SIGTERM) })
 	code := cli.New(version).Run(ctx, os.Args[1:])
 	stop()
 	os.Exit(code)
