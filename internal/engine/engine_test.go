@@ -578,6 +578,27 @@ func TestNoCacheRunsAgainAndRefreshes(t *testing.T) {
 	}
 }
 
+func TestCacheKeepsOutputThatIsNotUTF8(t *testing.T) {
+	want := backend.Result{Stdout: "caf\xe9 \xff\x00\n", Stderr: "\xfe\n"}
+	c := newFakeContainers()
+	c.results["a:latest"] = want
+	e := cachedEngine(t, &fakeHost{result: want}, c)
+	opts := Options{Command: "x", Fingerprint: "fp"}
+	run(t, e, opts, distros("a"))
+
+	rep := run(t, e, opts, distros("a"))
+	o := rep.Outcomes[0]
+	if !o.Cached {
+		t.Fatal("second run should be served from the cache")
+	}
+	if o.Result.Stdout != want.Stdout || o.Result.Stderr != want.Stderr {
+		t.Fatalf("cached output = %q, %q, want %q, %q", o.Result.Stdout, o.Result.Stderr, want.Stdout, want.Stderr)
+	}
+	if o.Status != Pass {
+		t.Fatalf("status = %s, want PASS", o.Status)
+	}
+}
+
 func TestTimeoutsAreNotCached(t *testing.T) {
 	c := newFakeContainers()
 	c.results["a:latest"] = backend.Result{TimedOut: true, ExitCode: backend.ExitTimeout}
@@ -696,6 +717,34 @@ func hasNote(o Outcome, kind explain.Kind, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestPassOnTruncatedOutputIsNoted(t *testing.T) {
+	full := backend.Result{Stdout: "y\n"}
+	cut := backend.Result{Stdout: "y\n", Truncated: true}
+	tests := map[string]struct {
+		ref, got backend.Result
+		want     bool
+	}{
+		"both truncated":      {cut, cut, true},
+		"reference truncated": {cut, full, true},
+		"target truncated":    {full, cut, true},
+		"complete output":     {full, full, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			c := newFakeContainers()
+			c.results["a:latest"] = tt.got
+			rep := run(t, newEngine(&fakeHost{result: tt.ref}, c), Options{Command: "yes"}, distros("a"))
+			o := rep.Outcomes[0]
+			if o.Status != Pass {
+				t.Fatalf("status = %s, want PASS", o.Status)
+			}
+			if got := hasNote(o, explain.KindTruncated, "only the first 1 MiB"); got != tt.want {
+				t.Fatalf("truncation note = %v, want %v: %+v", got, tt.want, o.Notes)
+			}
+		})
+	}
 }
 
 func TestAutoInstallRerunsWithMissingCommand(t *testing.T) {
