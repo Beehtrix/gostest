@@ -336,7 +336,8 @@ func (d *Docker) closestProvided(ctx context.Context, baseID string, set []strin
 	var best string
 	var bestCmds []string
 	for ref := range strings.SplitSeq(string(stdout), "\n") {
-		ref = strings.TrimSpace(ref)
+		// Podman lists local images as localhost/<name>.
+		ref = strings.TrimPrefix(strings.TrimSpace(ref), "localhost/")
 		if !strings.HasPrefix(ref, "gostest/") || strings.Contains(ref, "<none>") {
 			continue
 		}
