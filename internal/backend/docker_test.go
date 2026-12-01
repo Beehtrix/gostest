@@ -31,6 +31,9 @@ type fakeEngine struct {
 	rmErr    map[string]string            // ref -> stderr of a failing image rm
 	builds   int
 
+	// listPrefix is the registry "images" shows before local names.
+	listPrefix string
+
 	version func() ([]byte, []byte, int, error)
 	run     func(ctx context.Context, image, command string) ([]byte, []byte, int, error)
 }
@@ -97,7 +100,7 @@ func (f *fakeEngine) Exec(ctx context.Context, stdin io.Reader, name string, arg
 		var out []string
 		for ref, l := range f.labels {
 			if _, ok := f.images[ref]; ok && l[key] == value {
-				out = append(out, ref+"\n")
+				out = append(out, f.listPrefix+ref+"\n")
 			}
 		}
 		slices.Sort(out)
@@ -968,6 +971,25 @@ func TestProvideAddsOnlyNewCommandsToClosestImage(t *testing.T) {
 	removed := f.removed()
 	if i, j := slices.Index(removed, got.Image), slices.Index(removed, closest.Image); i < 0 || j < 0 || i > j {
 		t.Errorf("removed %v, want %s before %s", removed, got.Image, closest.Image)
+	}
+}
+
+// Podman lists images built without a registry as localhost/<name>.
+func TestProvideReusesImagesListedUnderLocalhost(t *testing.T) {
+	f := newFakeEngine()
+	f.listPrefix = "localhost/"
+	env := alpineEnv(f)
+	f.run = availableRun(f, "jq", "curl")
+	d := newTestDocker(f)
+	first, err := d.Provide(context.Background(), env, []string{"jq"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Provide(context.Background(), env, []string{"jq", "curl"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if df := f.dockerfiles()[1]; !strings.Contains(df, "FROM "+first.Image+"\n") {
+		t.Errorf("Dockerfile = %q, want a build on %s", df, first.Image)
 	}
 }
 
