@@ -526,3 +526,19 @@ func TestRedirectIntoMissingDirectory(t *testing.T) {
 		})
 	}
 }
+
+func TestDashBuiltinErrors(t *testing.T) {
+	tests := map[string]string{
+		"sh: 1: set: Illegal option -o pipefail": "set -o pipefail",
+		"sh: 1: read: Illegal option -a":         "read -a",
+		"./x.sh: 3: exec: -a: not found":         "exec -a",
+		"trap: ERR: bad trap":                    "trap ... ERR",
+	}
+	for line, want := range tests {
+		t.Run(line, func(t *testing.T) {
+			reasons := explainStderr(line+"\n", 0, 2, Context{Distro: "debian", Shell: "dash", RefShell: "bash"})
+			mustFind(t, reasons, KindBashism, "`"+want+"`", "dash")
+			mustNotFind(t, reasons, KindMissingCommand)
+		})
+	}
+}
