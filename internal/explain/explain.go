@@ -198,15 +198,18 @@ var (
 	reZshNotFound    = regexp.MustCompile(`command not found: (\S+)`)
 	reCmdNotFound    = regexp.MustCompile(`(\S+): command not found`)
 	reNotFound       = regexp.MustCompile(`(\S+): not found$`)
-	reOption         = regexp.MustCompile(`^(\S+?): (?:invalid|unrecognized|illegal|unknown) option\b(.*)$`)
-	reBadSubst       = regexp.MustCompile(`(?i)bad substitution`)
-	reUnexpectedOp   = regexp.MustCompile(`\[: .*unexpected operator`)
-	reSyntax         = regexp.MustCompile(`(?i)syntax error:?\s*(.*)$`)
-	reReadOnly       = regexp.MustCompile(`Read-only file system`)
-	rePermission     = regexp.MustCompile(`(\S+): Permission denied`)
-	reNoDirectory    = regexp.MustCompile(`(?:cannot|can't) create (.+): (?:Directory nonexistent|nonexistent directory)$`)
-	reFileOp         = regexp.MustCompile(`(?:cannot access|cannot open|can't open|cannot stat|can't cd to|cannot touch)\s+['‘"]?([^'’":]+?)['’"]?(?::|$)`)
-	reNoSuchFile     = regexp.MustCompile(`([^\s:'‘’]+)['’]?: No such file`)
+	// dash: "sh: 1: set: Illegal option -o pipefail", "sh: 1: exec: -a: not found".
+	reBuiltinOption = regexp.MustCompile(`: \d+: ([a-z]+): (?:Illegal option (-.+)|(-\S+): not found)$`)
+	reBadTrap       = regexp.MustCompile(`^trap: (\S+): bad trap$`)
+	reOption        = regexp.MustCompile(`^(\S+?): (?:invalid|unrecognized|illegal|unknown) option\b(.*)$`)
+	reBadSubst      = regexp.MustCompile(`(?i)bad substitution`)
+	reUnexpectedOp  = regexp.MustCompile(`\[: .*unexpected operator`)
+	reSyntax        = regexp.MustCompile(`(?i)syntax error:?\s*(.*)$`)
+	reReadOnly      = regexp.MustCompile(`Read-only file system`)
+	rePermission    = regexp.MustCompile(`(\S+): Permission denied`)
+	reNoDirectory   = regexp.MustCompile(`(?:cannot|can't) create (.+): (?:Directory nonexistent|nonexistent directory)$`)
+	reFileOp        = regexp.MustCompile(`(?:cannot access|cannot open|can't open|cannot stat|can't cd to|cannot touch)\s+['‘"]?([^'’":]+?)['’"]?(?::|$)`)
+	reNoSuchFile    = regexp.MustCompile(`([^\s:'‘’]+)['’]?: No such file`)
 )
 
 // diagnose finds the cause behind one stderr line. Rules are ordered from
@@ -214,6 +217,12 @@ var (
 func diagnose(line string, c Context, busybox bool) (Reason, bool) {
 	if m := reBadInterpreter.FindStringSubmatch(line); m != nil {
 		return Reason{KindMissingInterpreter, fmt.Sprintf("`%s` cannot run: its shebang interpreter `%s` does not exist here", m[1], m[2])}, true
+	}
+	if m := reBuiltinOption.FindStringSubmatch(line); m != nil {
+		return Reason{KindBashism, fmt.Sprintf("the shell builtin does not support `%s %s`%s", m[1], m[2]+m[3], shellDesc(c))}, true
+	}
+	if m := reBadTrap.FindStringSubmatch(line); m != nil {
+		return Reason{KindBashism, fmt.Sprintf("`trap ... %s` is not supported%s", m[1], shellDesc(c))}, true
 	}
 	for _, re := range []*regexp.Regexp{reEnvMissing, reWhich, reZshNotFound, reCmdNotFound, reNotFound} {
 		if m := re.FindStringSubmatch(line); m != nil {
