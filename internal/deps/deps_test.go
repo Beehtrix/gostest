@@ -326,3 +326,20 @@ func TestScanFollowsScriptAfterShellOptionGroup(t *testing.T) {
 		t.Errorf("Scan = %v, want %v", got, want)
 	}
 }
+
+func TestCommandsSkipsDoubleBracketTests(t *testing.T) {
+	tests := map[string][]string{
+		`[[ $level =~ ^(error|warning)$ ]] && jq .`:              {"jq"},
+		`[[ -n $a && date == "$b" ]]`:                            nil,
+		`if [[ $x == y || sort -nt z ]]; then curl x; fi`:        {"curl"},
+		"[[ -n $a &&\n date ]]; wget x":                          {"wget"},
+		`[[ -n $(git status) && $(<f) == [[:digit:]]* ]] || tar`: {"git", "tar"},
+		// Unterminated: the rest is still scanned.
+		`[[ -n $a && curl x`: {"curl"},
+	}
+	for script, want := range tests {
+		if got := Commands(script); !slices.Equal(got, want) {
+			t.Errorf("Commands(%q) = %q, want %q", script, got, want)
+		}
+	}
+}
