@@ -728,6 +728,16 @@ func (p *parser) command(i int) int {
 		case "case":
 			p.mode = modeCaseWord
 			return i + 1
+		case "[[":
+			// &&, || and ( up to ]] belong to the test, not to the
+			// shell. Substitutions in the skipped tokens are still
+			// parsed by run.
+			for j := i + 1; j < len(p.toks); j++ {
+				if p.toks[j].word == "]]" && !p.toks[j].quoted {
+					p.args("")
+					return j + 1
+				}
+			}
 		case "function":
 			j := i + 1
 			if p.isWord(j) {
