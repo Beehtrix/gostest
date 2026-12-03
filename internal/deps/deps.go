@@ -845,6 +845,16 @@ func (p *parser) arg(i int) int {
 			}
 			p.args("")
 		}
+	case p.cur == "trap" && opt:
+		// trap -p and trap -l only list.
+		p.args("")
+	case p.cur == "eval" || (p.cur == "trap" && p.isWord(i+1)):
+		// The first word is shell code, as for sh -c; a lone trap
+		// operand only resets a signal.
+		if !t.dynamic {
+			p.res.parse(w)
+		}
+		p.args("")
 	case p.cur == "." || p.cur == "source":
 		if !t.dynamic {
 			p.res.file(w, false)
