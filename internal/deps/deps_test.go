@@ -343,3 +343,25 @@ func TestCommandsSkipsDoubleBracketTests(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsInEvalAndTrapStrings(t *testing.T) {
+	tests := map[string][]string{
+		`eval 'jq . f'`:                       {"jq"},
+		`eval "curl x; git status"`:           {"curl", "git"},
+		`eval wget x`:                         {"wget"},
+		`eval "$cmd"; date`:                   {"date"},
+		`eval "$(ssh-agent -s)"`:              {"ssh-agent"},
+		`trap 'rm -f "$tmp"' EXIT`:            {"rm"},
+		`trap -- 'pkill -P $$' INT TERM`:      {"pkill"},
+		`cleanup() { rm x; }; trap cleanup 0`: {"rm"},
+		`trap "$handler" EXIT; date`:          {"date"},
+		// Resetting, ignoring or listing traps runs nothing.
+		`trap - EXIT; trap '' INT; trap -p; trap INT`: nil,
+		`trap -p INT TERM; trap -l`:                   nil,
+	}
+	for script, want := range tests {
+		if got := Commands(script); !slices.Equal(got, want) {
+			t.Errorf("Commands(%q) = %q, want %q", script, got, want)
+		}
+	}
+}
