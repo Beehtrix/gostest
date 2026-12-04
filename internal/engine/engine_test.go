@@ -762,6 +762,33 @@ func TestPassOnTruncatedOutputIsNoted(t *testing.T) {
 	}
 }
 
+func TestPassWhenBothTimedOutIsNoted(t *testing.T) {
+	timedOut := backend.Result{Stdout: "start\n", ExitCode: 124, TimedOut: true}
+	finished := backend.Result{Stdout: "start\n"}
+	tests := map[string]struct {
+		ref, got backend.Result
+		status   Status
+		want     bool
+	}{
+		"both timed out":        {timedOut, timedOut, Pass, true},
+		"neither timed out":     {finished, finished, Pass, false},
+		"only target timed out": {finished, timedOut, Fail, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			c := newFakeContainers()
+			c.results["a:latest"] = tt.got
+			rep := run(t, newEngine(&fakeHost{result: tt.ref}, c), Options{Command: "echo start; sleep 5"}, distros("a"))
+			o := rep.Outcomes[0]
+			if o.Status != tt.status {
+				t.Fatalf("status = %s, want %s", o.Status, tt.status)
+			}
+			if got := hasNote(o, explain.KindTimeout, "both this run and the reference timed out"); got != tt.want {
+				t.Fatalf("timeout note = %v, want %v: %+v", got, tt.want, o.Notes)
+			}
+		})
+	}
+}
 func TestAutoInstallRerunsWithMissingCommand(t *testing.T) {
 	host := &fakeHost{result: backend.Result{Stdout: "1.7\n"}}
 	c := newFakeContainers()
