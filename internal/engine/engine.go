@@ -334,6 +334,9 @@ func (e *Engine) runTarget(ctx context.Context, opts Options, spec backend.Spec,
 	if o.Status == Pass && (ref.result.Truncated || o.Result.Truncated) {
 		o.Notes = append(o.Notes, explain.Reason{Kind: explain.KindTruncated, Message: fmt.Sprintf("only the first %d MiB of each stream were compared because output was truncated; later differences are not detected", backend.MaxOutput>>20)})
 	}
+	if o.Status == Pass && ref.result.TimedOut && o.Result.TimedOut {
+		o.Notes = append(o.Notes, explain.Reason{Kind: explain.KindTimeout, Message: "both this run and the reference timed out; only the output printed before the timeout was compared"})
+	}
 	e.emit(Event{Distro: d.Name, Stage: StageDone, Status: o.Status})
 	return o
 }
