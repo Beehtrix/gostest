@@ -193,7 +193,7 @@ var bashisms = map[string]string{
 
 var (
 	reBadInterpreter = regexp.MustCompile(`(\S+): (\S+): bad interpreter`)
-	reEnvMissing     = regexp.MustCompile(`^env: (?:can't execute )?['‘]?([^'’:\s]+)['’]?: No such file`)
+	reWrapperMissing = regexp.MustCompile(`^(?:env|flock|ionice|nice|nohup|setsid|stdbuf|timeout|xargs): (?:can't execute |failed to (?:run command|execute) )?['‘]?([^'’:\s]+)['’]?: No such file`)
 	reWhich          = regexp.MustCompile(`^which: no (\S+) in `)
 	reZshNotFound    = regexp.MustCompile(`command not found: (\S+)`)
 	reCmdNotFound    = regexp.MustCompile(`(\S+): command not found`)
@@ -224,7 +224,7 @@ func diagnose(line string, c Context, busybox bool) (Reason, bool) {
 	if m := reBadTrap.FindStringSubmatch(line); m != nil {
 		return Reason{KindBashism, fmt.Sprintf("`trap ... %s` is not supported%s", m[1], shellDesc(c))}, true
 	}
-	for _, re := range []*regexp.Regexp{reEnvMissing, reWhich, reZshNotFound, reCmdNotFound, reNotFound} {
+	for _, re := range []*regexp.Regexp{reWrapperMissing, reWhich, reZshNotFound, reCmdNotFound, reNotFound} {
 		if m := re.FindStringSubmatch(line); m != nil {
 			return notFound(m[1], c), true
 		}
@@ -287,7 +287,7 @@ func MissingCommands(ref, got backend.Result) []string {
 			add(path.Base(m[2]))
 			continue
 		}
-		for _, re := range []*regexp.Regexp{reEnvMissing, reWhich, reZshNotFound, reCmdNotFound, reNotFound} {
+		for _, re := range []*regexp.Regexp{reWrapperMissing, reWhich, reZshNotFound, reCmdNotFound, reNotFound} {
 			if m := re.FindStringSubmatch(line); m != nil {
 				add(m[1])
 				break
