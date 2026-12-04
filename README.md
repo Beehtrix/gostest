@@ -141,7 +141,7 @@ PASS   fedora     /bin/sh = bash         exit 0  400ms
 | `-d, --distros LIST` | Comma separated distributions. Default: `alpine,archlinux,debian,fedora,ubuntu`. Any distro accepts a tag: `ubuntu:22.04`. |
 | `-p, --pkg SPEC` | Packages to install: `curl` (everywhere) or `alpine=bash` (one distro). Repeatable, comma separated. |
 | `-j, --concurrency N` | Distributions processed at once. Default: number of CPUs. |
-| `-t, --timeout DURATION` | Timeout of every run, `0` disables it. Default: `2m`. |
+| `-t, --timeout DURATION` | Timeout of every run, `0` disables it. Default: `2m`. A run that times out like the reference passes with a note, since only the output before the timeout is compared. |
 | `--ignore-stderr` | Compare only stdout and exit codes. |
 | `--strict-order` | Fail when output has the same lines in a different order (by default this passes with a note). |
 | `--engine NAME` | `docker` or `podman`. Default: auto-detect. |
