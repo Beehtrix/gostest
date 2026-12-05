@@ -221,6 +221,11 @@ func TestMissingFile(t *testing.T) {
 	}
 }
 
+func TestToolNotFoundMessageIsNotAMissingCommand(t *testing.T) {
+	reasons := explainStderr("Error: not found\n", 0, 1, dashCtx)
+	mustNotFind(t, reasons, KindMissingCommand)
+}
+
 func TestPermissionDenied(t *testing.T) {
 	reasons := explainStderr("sh: 1: ./run.sh: Permission denied\n", 0, 126, dashCtx)
 	mustFind(t, reasons, KindPermission, "./run.sh")
@@ -459,6 +464,9 @@ func TestMissingCommands(t *testing.T) {
 		"sh: source: not found":                                                    nil,
 		"sh: 1: ./run.sh: not found":                                               nil,
 		"sh: 1: /opt/tool/bin/x: not found":                                        nil,
+		"Error: not found":                                                         nil,
+		"sh: 1: exec: fzf: not found":                                              {"fzf"},
+		"./run.sh: line 2: fzf: not found":                                         {"fzf"},
 		"grep: invalid option -- 'P'":                                              nil,
 		"cat: /etc/foo: No such file or directory":                                 nil,
 	}
