@@ -206,7 +206,7 @@ var (
 	reUnexpectedOp  = regexp.MustCompile(`\[: .*unexpected operator`)
 	reSyntax        = regexp.MustCompile(`(?i)syntax error:?\s*(.*)$`)
 	reReadOnly      = regexp.MustCompile(`Read-only file system`)
-	rePermission    = regexp.MustCompile(`(\S+): Permission denied`)
+	rePermission    = regexp.MustCompile(`(?:['‘]([^'’]+)['’]|(\S+)): Permission denied`)
 	reNoDirectory   = regexp.MustCompile(`(?:cannot|can't) create (.+): (?:Directory nonexistent|nonexistent directory)$`)
 	reFileOp        = regexp.MustCompile(`(?:cannot access|cannot open|can't open|cannot stat|can't cd to|cannot touch)\s+['‘"]?([^'’":]+?)['’"]?(?::|$)`)
 	reNoSuchFile    = regexp.MustCompile(`([^\s:'‘’]+)['’]?: No such file`)
@@ -249,7 +249,7 @@ func diagnose(line string, c Context, busybox bool) (Reason, bool) {
 		return Reason{KindReadOnly, "the working directory is mounted read-only in containers; write temporary files under /tmp instead"}, true
 	}
 	if m := rePermission.FindStringSubmatch(line); m != nil {
-		return Reason{KindPermission, fmt.Sprintf("permission denied for `%s`; check its file mode (is it executable?)", m[1])}, true
+		return Reason{KindPermission, fmt.Sprintf("permission denied for `%s`; check its file mode (is it executable?)", m[1]+m[2])}, true
 	}
 	if m := reNoDirectory.FindStringSubmatch(line); m != nil {
 		return missingFile(path.Dir(m[1])), true
