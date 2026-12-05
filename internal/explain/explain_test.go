@@ -465,6 +465,8 @@ func TestMissingCommands(t *testing.T) {
 		"sh: 1: ./run.sh: not found":                                               nil,
 		"sh: 1: /opt/tool/bin/x: not found":                                        nil,
 		"Error: not found":                                                         nil,
+		"Error: fzf: not found":                                                    nil,
+		"/bin/sh: fzf: not found":                                                  {"fzf"},
 		"sh: 1: exec: fzf: not found":                                              {"fzf"},
 		"./run.sh: line 2: fzf: not found":                                         {"fzf"},
 		"grep: invalid option -- 'P'":                                              nil,
