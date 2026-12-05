@@ -73,6 +73,10 @@ var aliases = map[string]string{
 var (
 	nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 	tagRe  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	// imageRe follows docker's reference grammar: [host[:port]/]path[:tag][@digest].
+	imageRe = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*(?::[0-9]+)?/)?` +
+		`[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*` +
+		`(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@[A-Za-z][A-Za-z0-9]*(?:[-_+.][A-Za-z][A-Za-z0-9]*)*:[0-9a-fA-F]+)?$`)
 	// pkgRe accepts plain package names plus an optional version operator
 	// prefix used by Gentoo atoms (=, >=, <=, ~). Anything that could be
 	// interpreted by a shell is rejected.
@@ -115,8 +119,8 @@ func validate(d Distro) error {
 	if !nameRe.MatchString(d.Name) {
 		return fmt.Errorf("invalid distro name %q: use lowercase letters, digits, '.', '_' or '-'", d.Name)
 	}
-	// A leading '-' would be read as an option by docker pull/run.
-	if d.Image == "" || strings.HasPrefix(d.Image, "-") || strings.ContainsFunc(d.Image, isSpace) {
+	// Also keeps a leading '-' from being read as an option by docker pull/run.
+	if !imageRe.MatchString(d.Image) {
 		return fmt.Errorf("distro %q: invalid image %q", d.Name, d.Image)
 	}
 	if !d.PackageManager.Valid() {
@@ -124,8 +128,6 @@ func validate(d Distro) error {
 	}
 	return nil
 }
-
-func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' }
 
 // All returns every registered distribution sorted by name.
 func (r *Registry) All() []Distro {
