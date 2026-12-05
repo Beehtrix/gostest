@@ -115,7 +115,8 @@ func validate(d Distro) error {
 	if !nameRe.MatchString(d.Name) {
 		return fmt.Errorf("invalid distro name %q: use lowercase letters, digits, '.', '_' or '-'", d.Name)
 	}
-	if d.Image == "" || strings.ContainsFunc(d.Image, isSpace) {
+	// A leading '-' would be read as an option by docker pull/run.
+	if d.Image == "" || strings.HasPrefix(d.Image, "-") || strings.ContainsFunc(d.Image, isSpace) {
 		return fmt.Errorf("distro %q: invalid image %q", d.Name, d.Image)
 	}
 	if !d.PackageManager.Valid() {
