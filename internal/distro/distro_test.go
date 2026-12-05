@@ -85,6 +85,7 @@ func TestNewRegistryValidation(t *testing.T) {
 		{"name starting with dash", []Distro{{Name: "-x", Image: "x:1", PackageManager: APK}}},
 		{"empty image", []Distro{{Name: "mine", Image: "", PackageManager: APK}}},
 		{"image with space", []Distro{{Name: "mine", Image: "a b", PackageManager: APK}}},
+		{"image starting with dash", []Distro{{Name: "mine", Image: "-x", PackageManager: APK}}},
 		{"unknown package manager", []Distro{{Name: "mine", Image: "x:1", PackageManager: "brew"}}},
 		{"empty package manager", []Distro{{Name: "mine", Image: "x:1"}}},
 		{"duplicate", []Distro{
