@@ -86,6 +86,13 @@ func TestNewRegistryValidation(t *testing.T) {
 		{"empty image", []Distro{{Name: "mine", Image: "", PackageManager: APK}}},
 		{"image with space", []Distro{{Name: "mine", Image: "a b", PackageManager: APK}}},
 		{"image starting with dash", []Distro{{Name: "mine", Image: "-x", PackageManager: APK}}},
+		{"image with uppercase repository", []Distro{{Name: "mine", Image: "Alpine:3", PackageManager: APK}}},
+		{"image with empty tag", []Distro{{Name: "mine", Image: "x:", PackageManager: APK}}},
+		{"image with tag starting with dash", []Distro{{Name: "mine", Image: "x:-1", PackageManager: APK}}},
+		{"image with empty path component", []Distro{{Name: "mine", Image: "team//img", PackageManager: APK}}},
+		{"image ending with slash", []Distro{{Name: "mine", Image: "team/", PackageManager: APK}}},
+		{"image with shell characters", []Distro{{Name: "mine", Image: "x;rm", PackageManager: APK}}},
+		{"image with bad digest", []Distro{{Name: "mine", Image: "x@sha256:zz", PackageManager: APK}}},
 		{"unknown package manager", []Distro{{Name: "mine", Image: "x:1", PackageManager: "brew"}}},
 		{"empty package manager", []Distro{{Name: "mine", Image: "x:1"}}},
 		{"duplicate", []Distro{
@@ -108,8 +115,9 @@ func TestNewRegistryAcceptsValidCustom(t *testing.T) {
 		Distro{Name: "void-musl", Image: "ghcr.io/void-linux/void-musl:latest", PackageManager: APK},
 		Distro{Name: "rocky9", Image: "rockylinux:9", PackageManager: DNF},
 		Distro{Name: "my.distro_1", Image: "registry.local:5000/team/img@sha256:abc", PackageManager: APT},
+		Distro{Name: "local", Image: "localhost:5000/my_img__x/a-b.c:V1.0_rc-2", PackageManager: APK},
 	)
-	for _, n := range []string{"void-musl", "rocky9", "my.distro_1"} {
+	for _, n := range []string{"void-musl", "rocky9", "my.distro_1", "local"} {
 		if _, err := r.Parse(n); err != nil {
 			t.Errorf("Parse(%q): %v", n, err)
 		}
