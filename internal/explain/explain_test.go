@@ -226,6 +226,20 @@ func TestPermissionDenied(t *testing.T) {
 	mustFind(t, reasons, KindPermission, "./run.sh")
 }
 
+func TestPermissionDeniedQuotedPath(t *testing.T) {
+	tests := map[string]string{
+		"touch: cannot touch 'a b': Permission denied":           "`a b`",
+		"touch: cannot touch ‘a b’: Permission denied":           "`a b`",
+		"mkdir: cannot create directory '/x': Permission denied": "`/x`",
+	}
+	for line, want := range tests {
+		t.Run(line, func(t *testing.T) {
+			reasons := explainStderr(line+"\n", 0, 1, dashCtx)
+			mustFind(t, reasons, KindPermission, want)
+		})
+	}
+}
+
 func TestReadOnly(t *testing.T) {
 	reasons := explainStderr("touch: cannot touch 'out.txt': Read-only file system\n", 0, 1, dashCtx)
 	mustFind(t, reasons, KindReadOnly, "read-only", "/tmp")
