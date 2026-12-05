@@ -197,7 +197,9 @@ var (
 	reWhich          = regexp.MustCompile(`^which: no (\S+) in `)
 	reZshNotFound    = regexp.MustCompile(`command not found: (\S+)`)
 	reCmdNotFound    = regexp.MustCompile(`(\S+): command not found`)
-	reNotFound       = regexp.MustCompile(`(\S+): not found$`)
+	// dash "sh: 1: x", BusyBox "sh: x" / "./s.sh: line 2: x", "sh: 1: exec: x".
+	// Without a line number, only a shell name may come first.
+	reNotFound = regexp.MustCompile(`^(?:(?:\S*/)?(?:ash|bash|dash|ksh|mksh|sh|zsh|exec)|\S+: (?:line )?\d+)(?:: exec)?: (\S+): not found$`)
 	// dash: "sh: 1: set: Illegal option -o pipefail", "sh: 1: exec: -a: not found".
 	reBuiltinOption = regexp.MustCompile(`: \d+: ([a-z]+): (?:Illegal option (-.+)|(-\S+): not found)$`)
 	reBadTrap       = regexp.MustCompile(`^trap: (\S+): bad trap$`)

@@ -473,6 +473,10 @@ func TestMissingCommands(t *testing.T) {
 		"sh: source: not found":                                                    nil,
 		"sh: 1: ./run.sh: not found":                                               nil,
 		"sh: 1: /opt/tool/bin/x: not found":                                        nil,
+		"Error: not found":                                                         nil,
+		"Error: fzf: not found":                                                    nil,
+		"sh: 1: exec: fzf: not found":                                              {"fzf"},
+		"./run.sh: line 2: fzf: not found":                                         {"fzf"},
 		"grep: invalid option -- 'P'":                                              nil,
 		"cat: /etc/foo: No such file or directory":                                 nil,
 	}
