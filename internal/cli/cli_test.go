@@ -909,6 +909,26 @@ func TestAutoInstallInUsage(t *testing.T) {
 	}
 }
 
+func TestPullFlag(t *testing.T) {
+	h := newHarness(t)
+	expectExit(t, h, h.run("-d", "alpine", "true"), ExitOK)
+	if !slices.Equal(h.pulls, []bool{false}) {
+		t.Errorf("pull = %v without --pull, want [false]", h.pulls)
+	}
+
+	h = newHarness(t)
+	expectExit(t, h, h.run("-d", "alpine", "--pull", "true"), ExitOK)
+	if !slices.Equal(h.pulls, []bool{true}) {
+		t.Errorf("pull = %v with --pull, want [true]", h.pulls)
+	}
+
+	h = newHarness(t)
+	h.run("--help")
+	if !strings.Contains(h.stdout.String()+h.stderr.String(), "--pull") {
+		t.Error("usage should document --pull")
+	}
+}
+
 func TestCleanup(t *testing.T) {
 	h := newHarness(t)
 	expectExit(t, h, h.run("-d", "alpine", "true"), ExitOK)
