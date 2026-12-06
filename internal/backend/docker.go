@@ -45,6 +45,9 @@ type Docker struct {
 	Binary string
 	// Exec runs Binary; replaceable in tests.
 	Exec Executor
+	// Pull makes Prepare pull every base image, once per run, even when it
+	// exists locally, so that a stale :latest is refreshed.
+	Pull bool
 
 	mu sync.Mutex
 	// owned lists, in the order they were first used, the images Cleanup
@@ -430,7 +433,7 @@ func (d *Docker) imageID(ctx context.Context, ref string) (string, bool, error) 
 }
 
 func (d *Docker) ensureImage(ctx context.Context, ref string) (string, error) {
-	if id, ok, err := d.imageID(ctx, ref); err != nil || ok {
+	if id, ok, err := d.imageID(ctx, ref); err != nil || (ok && !d.Pull) {
 		return id, err
 	}
 	// Owned before pulling, so an interrupted pull is cleaned up too.

@@ -27,7 +27,7 @@ func newE2E(t *testing.T) (*e2eApp, string) {
 		t.Skip("integration test skipped in -short mode")
 	}
 	a := New("e2e")
-	if _, err := a.containers(context.Background(), "docker"); err != nil {
+	if _, err := a.containers(context.Background(), "docker", false); err != nil {
 		t.Skipf("docker not available: %v", err)
 	}
 	bin := t.TempDir()

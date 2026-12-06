@@ -182,6 +182,7 @@ type harness struct {
 	host       *fakeHost
 	containers *fakeContainers
 	engines    []string // engines requested from NewContainers
+	pulls      []bool   // pull arguments given to NewContainers
 	env        map[string]string
 	wd         string
 	paths      map[string]bool // binaries found by LookPath
@@ -207,8 +208,9 @@ func newHarness(t *testing.T) *harness {
 		Stderr:    h.stderr,
 		Host:      recordingHost{h.host},
 		HostShell: "bash",
-		NewContainers: func(engine string) (Containers, error) {
+		NewContainers: func(engine string, pull bool) (Containers, error) {
 			h.engines = append(h.engines, engine)
+			h.pulls = append(h.pulls, pull)
 			h.containers.name = engine
 			return h.containers, nil
 		},
