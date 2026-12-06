@@ -153,6 +153,22 @@ func (w wrapper) takesValue(opt string) bool {
 	return i >= 0 && i == len(opt)-2
 }
 
+// envSplitString reports whether the env option word opt is -S or
+// --split-string, and returns its value when it is part of the word.
+func envSplitString(opt string) (string, bool) {
+	if long, ok := strings.CutPrefix(opt, "--"); ok {
+		if v, ok := strings.CutPrefix(long, "split-string="); ok {
+			return v, true
+		}
+		return "", long == "split-string"
+	}
+	i := strings.IndexAny(opt[1:], wrappers["env"].argOpts)
+	if i < 0 || opt[1+i] != 'S' {
+		return "", false
+	}
+	return opt[2+i:], true
+}
+
 var assignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=`)
 
 func set(names ...string) map[string]bool {
@@ -796,6 +812,20 @@ func (p *parser) arg(i int) int {
 		case opt:
 			if p.cur == "command" && strings.ContainsAny(w[1:], "vV") {
 				p.cur = "command -v"
+			} else if v, ok := envSplitString(w); ok && p.cur == "env" {
+				// The value is the command line env runs; an empty one
+				// leaves the next operand as the command.
+				dynamic := t.dynamic
+				if v == "" && p.isWord(i+1) {
+					i++
+					v, dynamic = p.toks[i].word, p.toks[i].dynamic
+				}
+				if dynamic {
+					p.args("")
+				} else if strings.TrimSpace(v) != "" {
+					p.res.parse(v)
+					p.args("")
+				}
 			} else if spec.takesValue(w) {
 				p.skipNext = true
 			}

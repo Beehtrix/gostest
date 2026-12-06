@@ -285,6 +285,15 @@ func TestWrapperOptionsWithSeparateValues(t *testing.T) {
 		{"timeout --signal=KILL 5 curl", []string{"timeout", "curl"}},
 		{"sudo --user root --group wheel id", []string{"sudo", "id"}},
 		{"env --unset FOO --chdir /tmp jq", []string{"env", "jq"}},
+		// The -S value is the command line env runs.
+		{"env -S 'xz -d' f", []string{"env", "xz"}},
+		{"env --split-string 'xz -d' f", []string{"env", "xz"}},
+		{"env -iS 'xz -d' f", []string{"env", "xz"}},
+		{"env -S'xz -d' f", []string{"env", "xz"}},
+		{"env --split-string='xz -d' f", []string{"env", "xz"}},
+		// An empty -S value leaves the next operand as the command.
+		{"env -S '' xz f", []string{"env", "xz"}},
+		{"env --split-string= xz f", []string{"env", "xz"}},
 		{"nice --adjustment 5 gzip", []string{"nice", "gzip"}},
 		{"xargs --max-args 1 curl", []string{"xargs", "curl"}},
 		{"stdbuf --output L awk 1", []string{"stdbuf", "awk"}},
