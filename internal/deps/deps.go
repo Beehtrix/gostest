@@ -813,15 +813,19 @@ func (p *parser) arg(i int) int {
 			if p.cur == "command" && strings.ContainsAny(w[1:], "vV") {
 				p.cur = "command -v"
 			} else if v, ok := envSplitString(w); ok && p.cur == "env" {
-				// The value is the command line env runs: parse it as eval does.
-				if v == "" {
-					p.cur = "eval"
-					return i + 1
+				// The value is the command line env runs; an empty one
+				// leaves the next operand as the command.
+				dynamic := t.dynamic
+				if v == "" && p.isWord(i+1) {
+					i++
+					v, dynamic = p.toks[i].word, p.toks[i].dynamic
 				}
-				if !t.dynamic {
+				if dynamic {
+					p.args("")
+				} else if strings.TrimSpace(v) != "" {
 					p.res.parse(v)
+					p.args("")
 				}
-				p.args("")
 			} else if spec.takesValue(w) {
 				p.skipNext = true
 			}
