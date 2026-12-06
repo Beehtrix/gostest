@@ -148,6 +148,7 @@ PASS   fedora     /bin/sh = bash         exit 0  400ms
 | `--workdir DIR` | Working directory mounted into the containers. Default: current directory. |
 | `--config FILE` | Configuration file. Default: nearest `.gostest.json`. |
 | `--no-cache` | Ignore cached results and rebuild images. |
+| `--pull` | Pull every base image again before testing, even when it exists locally (see below). |
 | `--no-auto-install` | Do not mount host tools or install missing commands automatically (see below); test the images as they are. |
 | `--cleanup` | When the run ends, remove the images it pulled or built (see below). |
 | `--clear-cache` | Remove cached results. |
@@ -308,6 +309,16 @@ a package (e.g. `zgrep`) are also mounted when a target lacks them.
 To test the images exactly as they are, pass `--no-auto-install` or set
 `"no_auto_install": true`; this disables mounting host tools as well.
 
+### Refreshing base images
+
+A base image is pulled only when it is missing, so a `debian:latest` pulled
+months ago keeps being tested. `--pull` pulls each selected base image once
+before preparing it. When the image changed, its ID changes too, so cached
+results and the images built on it (`--pkg`, automatic installation) are
+replaced without further work. If the pull fails, that distribution is
+reported as an error even when an older copy exists locally. `--no-cache`
+does not refresh base images.
+
 ### Cleaning up
 
 Containers are always removed as soon as their command finishes or times
@@ -315,7 +326,8 @@ out. The images stay, so the next run starts fast. With `--cleanup` (or
 `"cleanup": true`), gostest removes them when the run ends, even after
 Ctrl-C: every `gostest/...` image it built or reused (from `--pkg` and
 automatic installation) and every base image it had to pull. Base images
-that were already on your machine are kept. If an image cannot be removed,
+that were already on your machine are kept, also when `--pull` refreshed
+them. If an image cannot be removed,
 for example because another container uses it, gostest prints a warning and
 the exit code does not change.
 
@@ -390,6 +402,7 @@ The project is at an early stage.
 - [x] Automatic installation of missing commands and `--no-auto-install`
 - [x] Mounting missing host tools (scripts, static binaries) into the containers
 - [x] `--cleanup` to remove the images of a run
+- [x] `--pull` to refresh the base images
 - [x] Concurrency limit and timeout configuration
 - [x] Detailed reporting that shows the cause of a difference
 
