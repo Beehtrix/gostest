@@ -72,9 +72,11 @@ type App struct {
 	// they enable colours and progress output.
 	StdoutTTY, StderrTTY bool
 
-	Host          backend.Runner
-	HostShell     string
-	NewContainers func(engine string) (Containers, error)
+	Host      backend.Runner
+	HostShell string
+	// NewContainers returns the container engine named engine; pull asks
+	// it to refresh the base images before using them (--pull).
+	NewContainers func(engine string, pull bool) (Containers, error)
 	LookPath      func(file string) (string, error)
 	Getwd         func() (string, error)
 	Getenv        func(key string) string
@@ -102,8 +104,10 @@ func New(version string) *App {
 		StderrTTY: isTerminal(os.Stderr),
 		Host:      backend.Local{},
 		HostShell: backend.HostShell(),
-		NewContainers: func(engine string) (Containers, error) {
-			return backend.NewDocker(engine), nil
+		NewContainers: func(engine string, pull bool) (Containers, error) {
+			d := backend.NewDocker(engine)
+			d.Pull = pull
+			return d, nil
 		},
 		LookPath: exec.LookPath,
 		Getwd:    os.Getwd,
@@ -173,6 +177,7 @@ type flags struct {
 	workdir      string
 	configPath   string
 	noCache      bool
+	pull         bool
 	noAutoInst   bool
 	cleanup      bool
 	clearCache   bool
@@ -220,6 +225,7 @@ func (a *App) parseFlags(args []string) (*flags, []string, error) {
 	fs.StringVar(&f.workdir, "workdir", "", "")
 	fs.StringVar(&f.configPath, "config", "", "")
 	fs.BoolVar(&f.noCache, "no-cache", false, "")
+	fs.BoolVar(&f.pull, "pull", false, "")
 	fs.BoolVar(&f.noAutoInst, "no-auto-install", false, "")
 	fs.BoolVar(&f.cleanup, "cleanup", false, "")
 	fs.BoolVar(&f.clearCache, "clear-cache", false, "")
@@ -335,7 +341,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 	if engineName == "" {
 		engineName = cfg.Engine
 	}
-	containers, err := a.containers(ctx, engineName)
+	containers, err := a.containers(ctx, engineName, f.pull)
 	if err != nil {
 		a.errorf("%v", err)
 		return ExitRuntime
@@ -557,7 +563,7 @@ func (a *App) saveDeps(configPath, command, workdir string) int {
 	return ExitOK
 }
 
-func (a *App) containers(ctx context.Context, name string) (Containers, error) {
+func (a *App) containers(ctx context.Context, name string, pull bool) (Containers, error) {
 	if name == "" {
 		for _, candidate := range []string{"docker", "podman"} {
 			if _, err := a.LookPath(candidate); err == nil {
@@ -569,7 +575,7 @@ func (a *App) containers(ctx context.Context, name string) (Containers, error) {
 			return nil, errors.New("no container engine found: install Docker or Podman")
 		}
 	}
-	c, err := a.NewContainers(name)
+	c, err := a.NewContainers(name, pull)
 	if err != nil {
 		return nil, err
 	}
@@ -740,6 +746,8 @@ Flags:
                           containers (default: current directory)
       --config FILE       configuration file (default: nearest .gostest.json)
       --no-cache          ignore cached results and rebuild images
+      --pull              pull the base images again before testing, even
+                          when they exist locally
       --no-auto-install   do not mount host tools or install packages for
                           commands that are missing in a distribution
       --cleanup           remove the images pulled or built for the run

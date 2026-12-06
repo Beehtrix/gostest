@@ -182,6 +182,7 @@ type harness struct {
 	host       *fakeHost
 	containers *fakeContainers
 	engines    []string // engines requested from NewContainers
+	pulls      []bool   // pull arguments given to NewContainers
 	env        map[string]string
 	wd         string
 	paths      map[string]bool // binaries found by LookPath
@@ -207,8 +208,9 @@ func newHarness(t *testing.T) *harness {
 		Stderr:    h.stderr,
 		Host:      recordingHost{h.host},
 		HostShell: "bash",
-		NewContainers: func(engine string) (Containers, error) {
+		NewContainers: func(engine string, pull bool) (Containers, error) {
 			h.engines = append(h.engines, engine)
+			h.pulls = append(h.pulls, pull)
 			h.containers.name = engine
 			return h.containers, nil
 		},
@@ -904,6 +906,26 @@ func TestAutoInstallInUsage(t *testing.T) {
 	h.run("--help")
 	if !strings.Contains(h.stdout.String()+h.stderr.String(), "--no-auto-install") {
 		t.Error("usage should document --no-auto-install")
+	}
+}
+
+func TestPullFlag(t *testing.T) {
+	h := newHarness(t)
+	expectExit(t, h, h.run("-d", "alpine", "true"), ExitOK)
+	if !slices.Equal(h.pulls, []bool{false}) {
+		t.Errorf("pull = %v without --pull, want [false]", h.pulls)
+	}
+
+	h = newHarness(t)
+	expectExit(t, h, h.run("-d", "alpine", "--pull", "true"), ExitOK)
+	if !slices.Equal(h.pulls, []bool{true}) {
+		t.Errorf("pull = %v with --pull, want [true]", h.pulls)
+	}
+
+	h = newHarness(t)
+	h.run("--help")
+	if !strings.Contains(h.stdout.String()+h.stderr.String(), "--pull") {
+		t.Error("usage should document --pull")
 	}
 }
 
