@@ -896,8 +896,12 @@ func (p *parser) arg(i int) int {
 			p.mode = modeCmd
 		}
 	case p.cur == "alias":
-		if name, _, ok := strings.Cut(w, "="); ok {
+		if name, value, ok := strings.Cut(w, "="); ok {
 			p.res.define(name)
+			// dash and bash in POSIX mode expand aliases in scripts.
+			if !t.dynamic {
+				p.res.parse(value)
+			}
 		}
 	}
 	return i + 1
