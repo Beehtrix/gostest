@@ -563,18 +563,27 @@ func (a *App) saveDeps(configPath, command, workdir string) int {
 	return ExitOK
 }
 
+// containers opens the engine named by --engine or the configuration, or,
+// when none is named, the first of docker and podman found on PATH that is
+// available.
 func (a *App) containers(ctx context.Context, name string, pull bool) (Containers, error) {
-	if name == "" {
-		for _, candidate := range []string{"docker", "podman"} {
-			if _, err := a.LookPath(candidate); err == nil {
-				name = candidate
-				break
-			}
-		}
-		if name == "" {
-			return nil, errors.New("no container engine found: install Docker or Podman")
+	if name != "" {
+		return a.openContainers(ctx, name, pull)
+	}
+	var candidates []string
+	for _, candidate := range []string{"docker", "podman"} {
+		if _, err := a.LookPath(candidate); err == nil {
+			candidates = append(candidates, candidate)
 		}
 	}
+	if len(candidates) == 0 {
+		return nil, errors.New("no container engine found: install Docker or Podman")
+	}
+	return a.openContainers(ctx, candidates[0], pull)
+}
+
+// openContainers creates the named engine and checks that it can run.
+func (a *App) openContainers(ctx context.Context, name string, pull bool) (Containers, error) {
 	c, err := a.NewContainers(name, pull)
 	if err != nil {
 		return nil, err
