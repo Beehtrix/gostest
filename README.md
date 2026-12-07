@@ -1,6 +1,31 @@
-# gostest
+<p align="center">
+  <img src="assets/hermit_crab_logo.png" alt="gostest mascot: a hermit crab in sunglasses, wearing a terminal as its shell" width="220">
+</p>
 
-> Test how shell commands and scripts behave across Linux distributions with a single command — and see *why* they fail when they do.
+<h1 align="center">gostest</h1>
+
+<p align="center">
+  <strong>Test how shell commands and scripts behave across Linux distributions with a single command — and see <em>why</em> they fail when they do.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/emre-tiryaki/gostest/actions/workflows/ci.yml"><img src="https://github.com/emre-tiryaki/gostest/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/emre-tiryaki/gostest" alt="Go version"></a>
+  <img src="https://img.shields.io/badge/platform-linux-informational" alt="Platform: Linux">
+  <img src="https://img.shields.io/badge/runs%20on-docker%20%7C%20podman-blue" alt="Runs on Docker or Podman">
+</p>
+
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#flags">Flags</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#what-gets-explained">What gets explained</a> ·
+  <a href="#development">Development</a>
+</p>
+
+> [!NOTE]
+> Like its hermit crab mascot, gostest moves your command from shell to shell — `bash`, `dash`, `busybox ash` — and tells you which one it does not fit in.
 
 ## The problem
 
