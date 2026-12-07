@@ -563,18 +563,41 @@ func (a *App) saveDeps(configPath, command, workdir string) int {
 	return ExitOK
 }
 
+// containers opens the engine named by --engine or the configuration, or,
+// when none is named, the first of docker and podman found on PATH that is
+// available. A named engine is strict; an auto-detected one that cannot run
+// falls back to the next candidate with a warning, since the engines have
+// separate image stores and the switch may pull images again.
 func (a *App) containers(ctx context.Context, name string, pull bool) (Containers, error) {
-	if name == "" {
-		for _, candidate := range []string{"docker", "podman"} {
-			if _, err := a.LookPath(candidate); err == nil {
-				name = candidate
-				break
-			}
-		}
-		if name == "" {
-			return nil, errors.New("no container engine found: install Docker or Podman")
+	if name != "" {
+		return a.openContainers(ctx, name, pull)
+	}
+	var candidates []string
+	for _, candidate := range []string{"docker", "podman"} {
+		if _, err := a.LookPath(candidate); err == nil {
+			candidates = append(candidates, candidate)
 		}
 	}
+	if len(candidates) == 0 {
+		return nil, errors.New("no container engine found: install Docker or Podman")
+	}
+	var failures []string
+	for _, candidate := range candidates {
+		c, err := a.openContainers(ctx, candidate, pull)
+		if err != nil {
+			failures = append(failures, err.Error())
+			continue
+		}
+		if len(failures) > 0 {
+			a.errorf("warning: using %s: %s", candidate, strings.Join(failures, "; "))
+		}
+		return c, nil
+	}
+	return nil, errors.New(strings.Join(failures, "; "))
+}
+
+// openContainers creates the named engine and checks that it can run.
+func (a *App) openContainers(ctx context.Context, name string, pull bool) (Containers, error) {
 	c, err := a.NewContainers(name, pull)
 	if err != nil {
 		return nil, err

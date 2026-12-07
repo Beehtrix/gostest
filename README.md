@@ -144,7 +144,7 @@ PASS   fedora     /bin/sh = bash         exit 0  400ms
 | `-t, --timeout DURATION` | Timeout of every run, `0` disables it. Default: `2m`. A run that times out like the reference passes with a note, since only the output before the timeout is compared. |
 | `--ignore-stderr` | Compare only stdout and exit codes. |
 | `--strict-order` | Fail when output has the same lines in a different order (by default this passes with a note). |
-| `--engine NAME` | `docker` or `podman`. Default: auto-detect. |
+| `--engine NAME` | `docker` or `podman`. Default: auto-detect: the first of `docker` and `podman` that runs, with a warning when Docker is installed but not available and Podman is used instead (the engines keep separate images, so they may be pulled again). A named engine is never replaced. |
 | `--workdir DIR` | Working directory mounted into the containers. Default: current directory. |
 | `--config FILE` | Configuration file. Default: nearest `.gostest.json`. |
 | `--no-cache` | Ignore cached results and rebuild images. |
