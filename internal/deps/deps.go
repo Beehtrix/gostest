@@ -897,7 +897,10 @@ func (p *parser) arg(i int) int {
 		}
 	case p.cur == "alias":
 		if name, value, ok := strings.Cut(w, "="); ok {
-			p.res.define(name)
+			// alias grep='grep -E' still runs the grep command.
+			if f := strings.Fields(value); len(f) == 0 || f[0] != name {
+				p.res.define(name)
+			}
 			// dash and bash in POSIX mode expand aliases in scripts.
 			if !t.dynamic {
 				p.res.parse(value)
