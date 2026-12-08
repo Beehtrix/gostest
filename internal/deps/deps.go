@@ -122,9 +122,13 @@ type wrapper struct {
 	// skipFirst is set when the first operand is not the command, as the
 	// duration of timeout.
 	skipFirst bool
+	// noCmdOpts are the space separated options, single letters or long
+	// names, after which no command follows, as taskset -p.
+	noCmdOpts string
 }
 
 var wrappers = map[string]wrapper{
+	"chrt":    {argOpts: "TPD", longArgOpts: "sched-runtime sched-period sched-deadline", skipFirst: true, noCmdOpts: "p m pid max"},
 	"command": {},
 	"doas":    {argOpts: "uC"},
 	"env":     {argOpts: "uCS", longArgOpts: "unset chdir split-string"},
@@ -136,8 +140,10 @@ var wrappers = map[string]wrapper{
 	"setsid":  {},
 	"stdbuf":  {argOpts: "ioe", longArgOpts: "input output error"},
 	"sudo":    {argOpts: "ugCDhprtUT", longArgOpts: "user group close-from chdir host prompt role type other-user command-timeout chroot"},
+	"taskset": {skipFirst: true, noCmdOpts: "p pid"},
 	"time":    {argOpts: "fo", longArgOpts: "format output"},
 	"timeout": {argOpts: "sk", longArgOpts: "signal kill-after", skipFirst: true},
+	"unshare": {argOpts: "RwSG", longArgOpts: "map-user map-group map-users map-groups propagation setgroups root wd setuid setgid monotonic boottime"},
 	"xargs":   {argOpts: "adEILnPs", longArgOpts: "arg-file delimiter max-args max-procs max-chars process-slot-var"},
 }
 
@@ -151,6 +157,16 @@ func (w wrapper) takesValue(opt string) bool {
 	// the rest of the word, or the next word when it is the last letter.
 	i := strings.IndexAny(opt[1:], w.argOpts)
 	return i >= 0 && i == len(opt)-2
+}
+
+// runsNoCommand reports whether the option word opt of the wrapper means
+// that no command follows.
+func (w wrapper) runsNoCommand(opt string) bool {
+	names := strings.Fields(w.noCmdOpts)
+	if long, ok := strings.CutPrefix(opt, "--"); ok {
+		return slices.Contains(names, long)
+	}
+	return slices.ContainsFunc(names, func(n string) bool { return len(n) == 1 && strings.Contains(opt[1:], n) })
 }
 
 // envSplitString reports whether the env option word opt is -S or
@@ -826,6 +842,8 @@ func (p *parser) arg(i int) int {
 					p.res.parse(v)
 					p.args("")
 				}
+			} else if spec.runsNoCommand(w) {
+				p.args("")
 			} else if spec.takesValue(w) {
 				p.skipNext = true
 			}

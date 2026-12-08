@@ -376,3 +376,35 @@ func TestCommandsInEvalAndTrapStrings(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsUtilLinuxWrappers(t *testing.T) {
+	tests := map[string][]string{
+		"taskset 03 make":             {"taskset", "make"},
+		"taskset -c 0,1 make":         {"taskset", "make"},
+		"taskset -ac 0 gzip f":        {"taskset", "gzip"},
+		"chrt -o 0 gzip f":            {"chrt", "gzip"},
+		"chrt -f 10 jq .":             {"chrt", "jq"},
+		"chrt -d -T 5 -P 9 0 jq .":    {"chrt", "jq"},
+		"chrt --sched-runtime 5 0 jq": {"chrt", "jq"},
+		"unshare -n curl x":           {"unshare", "curl"},
+		"unshare --mount=/f -r curl":  {"unshare", "curl"},
+		"unshare -S 0 -G 0 curl":      {"unshare", "curl"},
+		"unshare --wd /tmp curl":      {"unshare", "curl"},
+		"unshare --map-user 0 curl":   {"unshare", "curl"},
+		// -p acts on an existing process and runs no command.
+		"taskset -p 700":       {"taskset"},
+		"taskset -p 03 700":    {"taskset"},
+		"taskset -pc 0,3 700":  {"taskset"},
+		"taskset --pid 03 700": {"taskset"},
+		"chrt -p 700":          {"chrt"},
+		"chrt -f --pid 10 700": {"chrt"},
+		"chrt -m":              {"chrt"},
+		// For unshare, -p is the pid namespace.
+		"unshare -p -f curl": {"unshare", "curl"},
+	}
+	for script, want := range tests {
+		if got := Commands(script); !slices.Equal(got, want) {
+			t.Errorf("Commands(%q) = %q, want %q", script, got, want)
+		}
+	}
+}
