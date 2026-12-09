@@ -133,7 +133,7 @@ var wrappers = map[string]wrapper{
 	"doas":    {argOpts: "uC"},
 	"env":     {argOpts: "uCS", longArgOpts: "unset chdir split-string"},
 	"exec":    {argOpts: "a"},
-	"flock":   {argOpts: "wEn", longArgOpts: "timeout wait conflict-exit-code", skipFirst: true},
+	"flock":   {argOpts: "wE", longArgOpts: "timeout wait conflict-exit-code", skipFirst: true},
 	"ionice":  {argOpts: "cnp", longArgOpts: "class classdata pid pgid uid"},
 	"nice":    {argOpts: "n", longArgOpts: "adjustment"},
 	"nohup":   {},
@@ -825,6 +825,12 @@ func (p *parser) arg(i int) int {
 
 	if spec, ok := wrappers[p.cur]; ok {
 		switch {
+		case p.cur == "flock" && p.operands == 1 && (w == "-c" || w == "--command"):
+			// flock FILE -c COMMAND runs COMMAND with sh -c.
+			if p.isWord(i+1) && !p.toks[i+1].dynamic {
+				p.res.parse(p.toks[i+1].word)
+			}
+			p.args("")
 		case opt:
 			if p.cur == "command" && strings.ContainsAny(w[1:], "vV") {
 				p.cur = "command -v"
