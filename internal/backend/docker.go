@@ -45,12 +45,24 @@ type Docker struct {
 	Binary string
 	// Exec runs Binary; replaceable in tests.
 	Exec Executor
+	// Pull makes Prepare pull every base image, once per run, even when it
+	// exists locally, so that a stale :latest is refreshed.
+	Pull bool
 
 	mu sync.Mutex
 	// owned lists, in the order they were first used, the images Cleanup
 	// removes: base images this Docker pulled and every gostest image it
 	// built or reused.
 	owned []string
+	// pulls holds, per image reference, the pull this Docker started, so
+	// that each image is pulled once even when several distributions use it.
+	pulls map[string]*pull
+}
+
+// pull is a pull of one image; err is set before done is closed.
+type pull struct {
+	done chan struct{}
+	err  error
 }
 
 // NewDocker returns a Docker backend using binary ("docker" or "podman").
@@ -228,7 +240,7 @@ func randomHex(n int) string {
 }
 
 // Prepare makes sure the image for dist exists locally, pulling it when
-// needed, and, when pkgs is not empty, builds a derived image with the
+// needed or, with Pull, once per Docker to refresh it, and, when pkgs is not empty, builds a derived image with the
 // packages installed by the distribution's package manager. Derived images
 // are tagged by a hash of the base image ID and the install script, so they
 // are reused until either changes; rebuild forces a fresh build. Finally the
@@ -336,7 +348,8 @@ func (d *Docker) closestProvided(ctx context.Context, baseID string, set []strin
 	var best string
 	var bestCmds []string
 	for ref := range strings.SplitSeq(string(stdout), "\n") {
-		ref = strings.TrimSpace(ref)
+		// Podman lists local images as localhost/<name>.
+		ref = strings.TrimPrefix(strings.TrimSpace(ref), "localhost/")
 		if !strings.HasPrefix(ref, "gostest/") || strings.Contains(ref, "<none>") {
 			continue
 		}
@@ -429,20 +442,22 @@ func (d *Docker) imageID(ctx context.Context, ref string) (string, bool, error) 
 	return strings.TrimSpace(string(stdout)), true, nil
 }
 
+// ensureImage returns the ID of the local image ref, pulling it when it is
+// missing or, with Pull, once per Docker even when it exists. Only images
+// that were missing are recorded for Cleanup.
 func (d *Docker) ensureImage(ctx context.Context, ref string) (string, error) {
-	if id, ok, err := d.imageID(ctx, ref); err != nil || ok {
+	id, ok, err := d.imageID(ctx, ref)
+	if err != nil || (ok && !d.Pull) {
 		return id, err
 	}
-	// Owned before pulling, so an interrupted pull is cleaned up too.
-	d.own(ref)
-	stdout, stderr, code, err := d.Exec.Exec(ctx, nil, d.Binary, "pull", "--quiet", ref)
-	if err != nil {
-		return "", fmt.Errorf("pulling %s: %w", ref, err)
+	if !ok {
+		// Owned before pulling, so an interrupted pull is cleaned up too.
+		d.own(ref)
 	}
-	if code != 0 {
-		return "", fmt.Errorf("pulling %s failed: %s", ref, tail(string(stderr)+string(stdout), 10))
+	if err := d.pullOnce(ctx, ref); err != nil {
+		return "", err
 	}
-	id, ok, err := d.imageID(ctx, ref)
+	id, ok, err = d.imageID(ctx, ref)
 	if err != nil {
 		return "", err
 	}
@@ -450,6 +465,44 @@ func (d *Docker) ensureImage(ctx context.Context, ref string) (string, error) {
 		return "", fmt.Errorf("image %s not found after pulling it", ref)
 	}
 	return id, nil
+}
+
+// pullOnce pulls ref, or waits for the pull of ref already started, and
+// returns its error. Waiting ends early when ctx does.
+func (d *Docker) pullOnce(ctx context.Context, ref string) error {
+	d.mu.Lock()
+	p, started := d.pulls[ref]
+	if !started {
+		p = &pull{done: make(chan struct{})}
+		if d.pulls == nil {
+			d.pulls = map[string]*pull{}
+		}
+		d.pulls[ref] = p
+	}
+	d.mu.Unlock()
+
+	if !started {
+		p.err = d.pullImage(ctx, ref)
+		close(p.done)
+		return p.err
+	}
+	select {
+	case <-p.done:
+		return p.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (d *Docker) pullImage(ctx context.Context, ref string) error {
+	stdout, stderr, code, err := d.Exec.Exec(ctx, nil, d.Binary, "pull", "--quiet", ref)
+	if err != nil {
+		return fmt.Errorf("pulling %s: %w", ref, err)
+	}
+	if code != 0 {
+		return fmt.Errorf("pulling %s failed: %s", ref, tail(string(stderr)+string(stdout), 10))
+	}
+	return nil
 }
 
 // build builds tag from the image from by running script, which installs

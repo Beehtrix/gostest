@@ -1,6 +1,31 @@
-# gostest
+<p align="center">
+  <img src="assets/hermit_crab_logo.png" alt="gostest mascot: a hermit crab in sunglasses, wearing a terminal as its shell" width="220">
+</p>
 
-> Test how shell commands and scripts behave across Linux distributions with a single command — and see *why* they fail when they do.
+<h1 align="center">gostest</h1>
+
+<p align="center">
+  <strong>Test how shell commands and scripts behave across Linux distributions with a single command — and see <em>why</em> they fail when they do.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/emre-tiryaki/gostest/actions/workflows/ci.yml"><img src="https://github.com/emre-tiryaki/gostest/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/emre-tiryaki/gostest" alt="Go version"></a>
+  <img src="https://img.shields.io/badge/platform-linux-informational" alt="Platform: Linux">
+  <img src="https://img.shields.io/badge/runs%20on-docker%20%7C%20podman-blue" alt="Runs on Docker or Podman">
+</p>
+
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#flags">Flags</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#what-gets-explained">What gets explained</a> ·
+  <a href="#development">Development</a>
+</p>
+
+> [!NOTE]
+> Like its hermit crab mascot, gostest moves your command from shell to shell — `bash`, `dash`, `busybox ash` — and tells you which one it does not fit in.
 
 ## The problem
 
@@ -141,13 +166,14 @@ PASS   fedora     /bin/sh = bash         exit 0  400ms
 | `-d, --distros LIST` | Comma separated distributions. Default: `alpine,archlinux,debian,fedora,ubuntu`. Any distro accepts a tag: `ubuntu:22.04`. |
 | `-p, --pkg SPEC` | Packages to install: `curl` (everywhere) or `alpine=bash` (one distro). Repeatable, comma separated. |
 | `-j, --concurrency N` | Distributions processed at once. Default: number of CPUs. |
-| `-t, --timeout DURATION` | Timeout of every run, `0` disables it. Default: `2m`. |
+| `-t, --timeout DURATION` | Timeout of every run, `0` disables it. Default: `2m`. A run that times out like the reference passes with a note, since only the output before the timeout is compared. |
 | `--ignore-stderr` | Compare only stdout and exit codes. |
 | `--strict-order` | Fail when output has the same lines in a different order (by default this passes with a note). |
-| `--engine NAME` | `docker` or `podman`. Default: auto-detect. |
+| `--engine NAME` | `docker` or `podman`. Default: auto-detect: the first of `docker` and `podman` that runs, with a warning when Docker is installed but not available and Podman is used instead (the engines keep separate images, so they may be pulled again). A named engine is never replaced. |
 | `--workdir DIR` | Working directory mounted into the containers. Default: current directory. |
 | `--config FILE` | Configuration file. Default: nearest `.gostest.json`. |
 | `--no-cache` | Ignore cached results and rebuild images. |
+| `--pull` | Pull every base image again before testing, even when it exists locally (see below). |
 | `--no-auto-install` | Do not mount host tools or install missing commands automatically (see below); test the images as they are. |
 | `--cleanup` | When the run ends, remove the images it pulled or built (see below). |
 | `--clear-cache` | Remove cached results. |
@@ -308,6 +334,16 @@ a package (e.g. `zgrep`) are also mounted when a target lacks them.
 To test the images exactly as they are, pass `--no-auto-install` or set
 `"no_auto_install": true`; this disables mounting host tools as well.
 
+### Refreshing base images
+
+A base image is pulled only when it is missing, so a `debian:latest` pulled
+months ago keeps being tested. `--pull` pulls each selected base image once
+before preparing it. When the image changed, its ID changes too, so cached
+results and the images built on it (`--pkg`, automatic installation) are
+replaced without further work. If the pull fails, that distribution is
+reported as an error even when an older copy exists locally. `--no-cache`
+does not refresh base images.
+
 ### Cleaning up
 
 Containers are always removed as soon as their command finishes or times
@@ -315,7 +351,8 @@ out. The images stay, so the next run starts fast. With `--cleanup` (or
 `"cleanup": true`), gostest removes them when the run ends, even after
 Ctrl-C: every `gostest/...` image it built or reused (from `--pkg` and
 automatic installation) and every base image it had to pull. Base images
-that were already on your machine are kept. If an image cannot be removed,
+that were already on your machine are kept, also when `--pull` refreshed
+them. If an image cannot be removed,
 for example because another container uses it, gostest prints a warning and
 the exit code does not change.
 
@@ -390,6 +427,7 @@ The project is at an early stage.
 - [x] Automatic installation of missing commands and `--no-auto-install`
 - [x] Mounting missing host tools (scripts, static binaries) into the containers
 - [x] `--cleanup` to remove the images of a run
+- [x] `--pull` to refresh the base images
 - [x] Concurrency limit and timeout configuration
 - [x] Detailed reporting that shows the cause of a difference
 

@@ -130,17 +130,24 @@ func TestSyntaxError(t *testing.T) {
 
 func TestMissingCommand(t *testing.T) {
 	tests := map[string]string{
-		"sh: 1: fzf: not found":                                   "fzf",
-		"sh: fzf: not found":                                      "fzf",
-		"bash: line 1: fzf: command not found":                    "fzf",
-		"bash: fzf: command not found":                            "fzf",
-		"/bin/sh: line 1: fzf: command not found":                 "fzf",
-		"zsh:1: command not found: fzf":                           "fzf",
-		"exec: fzf: not found":                                    "fzf",
-		"env: 'python3': No such file or directory":               "python3",
-		"env: ‘python3’: No such file or directory":               "python3",
-		"env: can't execute 'python3': No such file or directory": "python3",
-		"which: no fzf in (/usr/bin:/bin)":                        "fzf",
+		"sh: 1: fzf: not found":                                                   "fzf",
+		"sh: fzf: not found":                                                      "fzf",
+		"bash: line 1: fzf: command not found":                                    "fzf",
+		"bash: fzf: command not found":                                            "fzf",
+		"/bin/sh: line 1: fzf: command not found":                                 "fzf",
+		"zsh:1: command not found: fzf":                                           "fzf",
+		"exec: fzf: not found":                                                    "fzf",
+		"env: 'python3': No such file or directory":                               "python3",
+		"env: ‘python3’: No such file or directory":                               "python3",
+		"env: can't execute 'python3': No such file or directory":                 "python3",
+		"timeout: failed to run command 'jq': No such file or directory":          "jq",
+		"timeout: can't execute 'jq': No such file or directory":                  "jq",
+		"nice: 'jq': No such file or directory":                                   "jq",
+		"xargs: jq: No such file or directory":                                    "jq",
+		"setsid: failed to execute jq: No such file or directory":                 "jq",
+		"/usr/bin/timeout: failed to run command 'jq': No such file or directory": "jq",
+		"/usr/bin/env: 'python3': No such file or directory":                      "python3",
+		"which: no fzf in (/usr/bin:/bin)":                                        "fzf",
 	}
 	for line, name := range tests {
 		t.Run(line, func(t *testing.T) {
@@ -217,6 +224,20 @@ func TestMissingFile(t *testing.T) {
 func TestPermissionDenied(t *testing.T) {
 	reasons := explainStderr("sh: 1: ./run.sh: Permission denied\n", 0, 126, dashCtx)
 	mustFind(t, reasons, KindPermission, "./run.sh")
+}
+
+func TestPermissionDeniedQuotedPath(t *testing.T) {
+	tests := map[string]string{
+		"touch: cannot touch 'a b': Permission denied":           "`a b`",
+		"touch: cannot touch ‘a b’: Permission denied":           "`a b`",
+		"mkdir: cannot create directory '/x': Permission denied": "`/x`",
+	}
+	for line, want := range tests {
+		t.Run(line, func(t *testing.T) {
+			reasons := explainStderr(line+"\n", 0, 1, dashCtx)
+			mustFind(t, reasons, KindPermission, want)
+		})
+	}
 }
 
 func TestReadOnly(t *testing.T) {
@@ -438,12 +459,24 @@ func TestMissingCommands(t *testing.T) {
 		"zsh:1: command not found: fzf":                                            {"fzf"},
 		"env: 'python3': No such file or directory":                                {"python3"},
 		"env: can't execute 'python3': No such file or directory":                  {"python3"},
+		"nohup: failed to run command 'jq': No such file or directory":             {"jq"},
+		"stdbuf: failed to run command 'jq': No such file or directory":            {"jq"},
+		"ionice: failed to execute jq: No such file or directory":                  {"jq"},
+		"flock: failed to execute jq: No such file or directory":                   {"jq"},
+		"/usr/bin/nohup: failed to run command 'jq': No such file or directory":    {"jq"},
+		"/usr/bin/xargs: cannot open input file 'list': No such file or directory": nil,
+		"timeout: failed to run command './run.sh': No such file or directory":     nil,
+		"xargs: cannot open input file 'list': No such file or directory":          nil,
 		"which: no fzf in (/usr/bin:/bin)":                                         {"fzf"},
 		"bash: ./run.sh: /usr/bin/zsh: bad interpreter: No such file or directory": {"zsh"},
 		"sh: 1: [[: not found":                                                     nil,
 		"sh: source: not found":                                                    nil,
 		"sh: 1: ./run.sh: not found":                                               nil,
 		"sh: 1: /opt/tool/bin/x: not found":                                        nil,
+		"Error: not found":                                                         nil,
+		"Error: fzf: not found":                                                    nil,
+		"sh: 1: exec: fzf: not found":                                              {"fzf"},
+		"./run.sh: line 2: fzf: not found":                                         {"fzf"},
 		"grep: invalid option -- 'P'":                                              nil,
 		"cat: /etc/foo: No such file or directory":                                 nil,
 	}

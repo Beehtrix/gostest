@@ -30,6 +30,10 @@ type fakeEngine struct {
 	buildErr string                       // non-empty: builds fail with this stderr
 	rmErr    map[string]string            // ref -> stderr of a failing image rm
 	builds   int
+	pullGate chan struct{} // non-nil: pulls wait for it to close
+
+	// listPrefix is the registry "images" shows before local names.
+	listPrefix string
 
 	version func() ([]byte, []byte, int, error)
 	run     func(ctx context.Context, image, command string) ([]byte, []byte, int, error)
@@ -97,13 +101,20 @@ func (f *fakeEngine) Exec(ctx context.Context, stdin io.Reader, name string, arg
 		var out []string
 		for ref, l := range f.labels {
 			if _, ok := f.images[ref]; ok && l[key] == value {
-				out = append(out, ref+"\n")
+				out = append(out, f.listPrefix+ref+"\n")
 			}
 		}
 		slices.Sort(out)
 		return []byte(strings.Join(out, "")), nil, 0, nil
 	case "pull":
 		ref := args[len(args)-1]
+		if f.pullGate != nil {
+			select {
+			case <-f.pullGate:
+			case <-ctx.Done():
+				return nil, nil, -1, ctx.Err()
+			}
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		id, ok := f.remote[ref]
@@ -503,6 +514,170 @@ func TestPreparePullFailure(t *testing.T) {
 	_, err := newTestDocker(f).Prepare(context.Background(), alpine, nil, false)
 	if err == nil {
 		t.Fatal("expected an error")
+	}
+	if !strings.Contains(err.Error(), "alpine:latest") || !strings.Contains(err.Error(), "pull access denied") {
+		t.Fatalf("err = %v, want image name and engine message", err)
+	}
+}
+
+func pullingDocker(f *fakeEngine) *Docker {
+	d := newTestDocker(f)
+	d.Pull = true
+	return d
+}
+
+func TestPrepareWithPullRefreshesExistingImage(t *testing.T) {
+	f := newFakeEngine()
+	f.images["alpine:latest"] = "sha256:old"
+	f.remote["alpine:latest"] = "sha256:new"
+	env, err := pullingDocker(f).Prepare(context.Background(), alpine, []string{"bash"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pulls := f.callsTo("pull"); len(pulls) != 1 || pulls[0][len(pulls[0])-1] != "alpine:latest" {
+		t.Fatalf("pull calls = %v, want one of alpine:latest", pulls)
+	}
+	if !strings.Contains(f.dockerfiles()[0], "FROM alpine:latest") {
+		t.Fatalf("Dockerfile = %q", f.dockerfiles()[0])
+	}
+	// The derived image is tagged by the new base image ID, so the
+	// packages are installed on the fresh image.
+	script, err := distro.InstallScript(alpine.PackageManager, []string{"bash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stale := derivedTag(alpine, "sha256:old", script); env.Image == stale {
+		t.Fatalf("derived image %s was built for the stale base image", env.Image)
+	}
+}
+
+func TestPrepareWithPullReturnsTheNewImageID(t *testing.T) {
+	f := newFakeEngine()
+	f.images["alpine:latest"] = "sha256:old"
+	f.remote["alpine:latest"] = "sha256:new"
+	env, err := pullingDocker(f).Prepare(context.Background(), alpine, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.ImageID != "sha256:new" {
+		t.Fatalf("ImageID = %q, want the pulled sha256:new", env.ImageID)
+	}
+}
+
+func TestPrepareWithoutPullKeepsExistingImage(t *testing.T) {
+	f := newFakeEngine()
+	f.images["alpine:latest"] = "sha256:old"
+	f.remote["alpine:latest"] = "sha256:new"
+	env, err := newTestDocker(f).Prepare(context.Background(), alpine, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.callsTo("pull")) != 0 || env.ImageID != "sha256:old" {
+		t.Fatalf("pulls = %v, ImageID = %q, want no pull and sha256:old", f.callsTo("pull"), env.ImageID)
+	}
+}
+
+func TestPrepareWithPullPullsEachImageOnce(t *testing.T) {
+	f := newFakeEngine()
+	f.images["alpine:latest"] = "sha256:old"
+	f.remote["alpine:latest"] = "sha256:new"
+	f.remote["debian:latest"] = "sha256:deb"
+	d := pullingDocker(f)
+	ctx := context.Background()
+	other := distro.Distro{Name: "alpine-edge", Image: "alpine:latest", PackageManager: distro.APK}
+	debian := distro.Distro{Name: "debian", Image: "debian:latest", PackageManager: distro.APT}
+	for _, dist := range []distro.Distro{alpine, other, alpine, debian} {
+		env, err := d.Prepare(ctx, dist, nil, false)
+		if err != nil {
+			t.Fatalf("%s: %v", dist.Name, err)
+		}
+		if env.ImageID == "sha256:old" {
+			t.Fatalf("%s: got the stale image", dist.Name)
+		}
+	}
+	var refs []string
+	for _, c := range f.callsTo("pull") {
+		refs = append(refs, c[len(c)-1])
+	}
+	if want := []string{"alpine:latest", "debian:latest"}; !slices.Equal(refs, want) {
+		t.Fatalf("pulled %v, want %v", refs, want)
+	}
+}
+
+func TestPrepareWithPullConcurrentPreparesShareOnePull(t *testing.T) {
+	f := newFakeEngine()
+	f.images["alpine:latest"] = "sha256:old"
+	f.remote["alpine:latest"] = "sha256:new"
+	f.pullGate = make(chan struct{})
+	d := pullingDocker(f)
+
+	const n = 4
+	ids := make([]string, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			env, err := d.Prepare(context.Background(), alpine, nil, false)
+			ids[i], errs[i] = env.ImageID, err
+		})
+	}
+	// Let every goroutine reach the pull before it finishes.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(f.callsTo("pull")) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	close(f.pullGate)
+	wg.Wait()
+
+	if got := len(f.callsTo("pull")); got != 1 {
+		t.Fatalf("pull calls = %d, want 1", got)
+	}
+	for i := range n {
+		if errs[i] != nil || ids[i] != "sha256:new" {
+			t.Fatalf("Prepare %d = %q, %v; want sha256:new", i, ids[i], errs[i])
+		}
+	}
+}
+
+func TestPrepareWithPullWaitingIsCancelable(t *testing.T) {
+	f := newFakeEngine()
+	f.images["alpine:latest"] = "sha256:old"
+	f.remote["alpine:latest"] = "sha256:new"
+	f.pullGate = make(chan struct{})
+	defer close(f.pullGate)
+	d := pullingDocker(f)
+
+	// The first Prepare blocks in the pull with a context that is never
+	// canceled; the second waits for it and must give up on cancellation.
+	go func() { _, _ = d.Prepare(context.Background(), alpine, nil, false) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(f.callsTo("pull")) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.Prepare(ctx, alpine, nil, false)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Prepare kept waiting for another pull after its context ended")
+	}
+}
+
+func TestPrepareWithPullFailureIsAnErrorEvenWithLocalImage(t *testing.T) {
+	f := newFakeEngine()
+	f.images["alpine:latest"] = "sha256:old"
+	_, err := pullingDocker(f).Prepare(context.Background(), alpine, nil, false)
+	if err == nil {
+		t.Fatal("a failed pull must be an error, the user asked for a fresh image")
 	}
 	if !strings.Contains(err.Error(), "alpine:latest") || !strings.Contains(err.Error(), "pull access denied") {
 		t.Fatalf("err = %v, want image name and engine message", err)
@@ -971,6 +1146,25 @@ func TestProvideAddsOnlyNewCommandsToClosestImage(t *testing.T) {
 	}
 }
 
+// Podman lists images built without a registry as localhost/<name>.
+func TestProvideReusesImagesListedUnderLocalhost(t *testing.T) {
+	f := newFakeEngine()
+	f.listPrefix = "localhost/"
+	env := alpineEnv(f)
+	f.run = availableRun(f, "jq", "curl")
+	d := newTestDocker(f)
+	first, err := d.Provide(context.Background(), env, []string{"jq"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Provide(context.Background(), env, []string{"jq", "curl"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if df := f.dockerfiles()[1]; !strings.Contains(df, "FROM "+first.Image+"\n") {
+		t.Errorf("Dockerfile = %q, want a build on %s", df, first.Image)
+	}
+}
+
 func TestProvideReusesOnlyImagesOfSameBase(t *testing.T) {
 	f := newFakeEngine()
 	env := alpineEnv(f)
@@ -1106,6 +1300,37 @@ func TestCleanupKeepsImagesThatExistedBefore(t *testing.T) {
 	}
 	if _, ok := f.images["alpine:latest"]; !ok {
 		t.Fatal("a base image that was already there must be kept")
+	}
+}
+
+func TestCleanupWithPullKeepsImagesThatExistedBefore(t *testing.T) {
+	f := newFakeEngine()
+	f.images["alpine:latest"] = "sha256:old"
+	f.remote["alpine:latest"] = "sha256:new"
+	d := pullingDocker(f)
+	if _, err := d.Prepare(context.Background(), alpine, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Cleanup(context.Background()); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if got := f.removed(); len(got) != 0 {
+		t.Fatalf("removed %v, want nothing: alpine:latest was there before the run", got)
+	}
+}
+
+func TestCleanupWithPullRemovesImagesThatWereMissing(t *testing.T) {
+	f := newFakeEngine()
+	f.remote["alpine:latest"] = "sha256:new"
+	d := pullingDocker(f)
+	if _, err := d.Prepare(context.Background(), alpine, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Cleanup(context.Background()); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if got := f.removed(); !slices.Equal(got, []string{"alpine:latest"}) {
+		t.Fatalf("removed %v, want [alpine:latest]", got)
 	}
 }
 

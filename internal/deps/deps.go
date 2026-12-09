@@ -122,22 +122,28 @@ type wrapper struct {
 	// skipFirst is set when the first operand is not the command, as the
 	// duration of timeout.
 	skipFirst bool
+	// noCmdOpts are the space separated options, single letters or long
+	// names, after which no command follows, as taskset -p.
+	noCmdOpts string
 }
 
 var wrappers = map[string]wrapper{
+	"chrt":    {argOpts: "TPD", longArgOpts: "sched-runtime sched-period sched-deadline", skipFirst: true, noCmdOpts: "p m pid max"},
 	"command": {},
 	"doas":    {argOpts: "uC"},
 	"env":     {argOpts: "uCS", longArgOpts: "unset chdir split-string"},
 	"exec":    {argOpts: "a"},
-	"flock":   {argOpts: "wEn", longArgOpts: "timeout wait conflict-exit-code", skipFirst: true},
+	"flock":   {argOpts: "wE", longArgOpts: "timeout wait conflict-exit-code", skipFirst: true},
 	"ionice":  {argOpts: "cnp", longArgOpts: "class classdata pid pgid uid"},
 	"nice":    {argOpts: "n", longArgOpts: "adjustment"},
 	"nohup":   {},
 	"setsid":  {},
 	"stdbuf":  {argOpts: "ioe", longArgOpts: "input output error"},
 	"sudo":    {argOpts: "ugCDhprtUT", longArgOpts: "user group close-from chdir host prompt role type other-user command-timeout chroot"},
+	"taskset": {skipFirst: true, noCmdOpts: "p pid"},
 	"time":    {argOpts: "fo", longArgOpts: "format output"},
 	"timeout": {argOpts: "sk", longArgOpts: "signal kill-after", skipFirst: true},
+	"unshare": {argOpts: "RwSG", longArgOpts: "map-user map-group map-users map-groups propagation setgroups root wd setuid setgid monotonic boottime"},
 	"xargs":   {argOpts: "adEILnPs", longArgOpts: "arg-file delimiter max-args max-procs max-chars process-slot-var"},
 }
 
@@ -151,6 +157,32 @@ func (w wrapper) takesValue(opt string) bool {
 	// the rest of the word, or the next word when it is the last letter.
 	i := strings.IndexAny(opt[1:], w.argOpts)
 	return i >= 0 && i == len(opt)-2
+}
+
+// runsNoCommand reports whether the option word opt of the wrapper means
+// that no command follows.
+func (w wrapper) runsNoCommand(opt string) bool {
+	names := strings.Fields(w.noCmdOpts)
+	if long, ok := strings.CutPrefix(opt, "--"); ok {
+		return slices.Contains(names, long)
+	}
+	return slices.ContainsFunc(names, func(n string) bool { return len(n) == 1 && strings.Contains(opt[1:], n) })
+}
+
+// envSplitString reports whether the env option word opt is -S or
+// --split-string, and returns its value when it is part of the word.
+func envSplitString(opt string) (string, bool) {
+	if long, ok := strings.CutPrefix(opt, "--"); ok {
+		if v, ok := strings.CutPrefix(long, "split-string="); ok {
+			return v, true
+		}
+		return "", long == "split-string"
+	}
+	i := strings.IndexAny(opt[1:], wrappers["env"].argOpts)
+	if i < 0 || opt[1+i] != 'S' {
+		return "", false
+	}
+	return opt[2+i:], true
 }
 
 var assignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=`)
@@ -822,9 +854,31 @@ func (p *parser) arg(i int) int {
 
 	if spec, ok := wrappers[p.cur]; ok {
 		switch {
+		case p.cur == "flock" && p.operands == 1 && (w == "-c" || w == "--command"):
+			// flock FILE -c COMMAND runs COMMAND with sh -c.
+			if p.isWord(i+1) && !p.toks[i+1].dynamic {
+				p.res.parse(p.toks[i+1].word)
+			}
+			p.args("")
 		case opt:
 			if p.cur == "command" && strings.ContainsAny(w[1:], "vV") {
 				p.cur = "command -v"
+			} else if v, ok := envSplitString(w); ok && p.cur == "env" {
+				// The value is the command line env runs; an empty one
+				// leaves the next operand as the command.
+				dynamic := t.dynamic
+				if v == "" && p.isWord(i+1) {
+					i++
+					v, dynamic = p.toks[i].word, p.toks[i].dynamic
+				}
+				if dynamic {
+					p.args("")
+				} else if strings.TrimSpace(v) != "" {
+					p.res.parse(v)
+					p.args("")
+				}
+			} else if spec.runsNoCommand(w) {
+				p.args("")
 			} else if spec.takesValue(w) {
 				p.skipNext = true
 			}
@@ -874,6 +928,16 @@ func (p *parser) arg(i int) int {
 			}
 			p.args("")
 		}
+	case p.cur == "trap" && opt:
+		// trap -p and trap -l only list.
+		p.args("")
+	case p.cur == "eval" || (p.cur == "trap" && p.isWord(i+1)):
+		// The first word is shell code, as for sh -c; a lone trap
+		// operand only resets a signal.
+		if !t.dynamic {
+			p.res.parse(w)
+		}
+		p.args("")
 	case p.cur == "." || p.cur == "source":
 		if !t.dynamic {
 			p.res.file(w, false)
@@ -885,8 +949,15 @@ func (p *parser) arg(i int) int {
 			p.mode = modeCmd
 		}
 	case p.cur == "alias":
-		if name, _, ok := strings.Cut(w, "="); ok {
-			p.res.define(name)
+		if name, value, ok := strings.Cut(w, "="); ok {
+			// alias grep='grep -E' still runs the grep command.
+			if f := strings.Fields(value); len(f) == 0 || f[0] != name {
+				p.res.define(name)
+			}
+			// dash and bash in POSIX mode expand aliases in scripts.
+			if !t.dynamic {
+				p.res.parse(value)
+			}
 		}
 	}
 	return i + 1

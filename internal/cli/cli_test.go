@@ -58,6 +58,8 @@ type prepareCall struct {
 type fakeContainers struct {
 	name     string
 	availErr error
+	// engineErrs overrides availErr for the engine of the given name.
+	engineErrs map[string]error
 
 	mu         sync.Mutex
 	results    map[string]backend.Result // distro name -> result
@@ -76,8 +78,13 @@ type fakeContainers struct {
 	cleanupCtxErr error // ctx.Err() seen by the last Cleanup
 }
 
-func (c *fakeContainers) Name() string                    { return c.name }
-func (c *fakeContainers) Available(context.Context) error { return c.availErr }
+func (c *fakeContainers) Name() string { return c.name }
+func (c *fakeContainers) Available(context.Context) error {
+	if err, ok := c.engineErrs[c.name]; ok {
+		return err
+	}
+	return c.availErr
+}
 
 func (c *fakeContainers) Cleanup(ctx context.Context) error {
 	c.mu.Lock()
@@ -182,6 +189,7 @@ type harness struct {
 	host       *fakeHost
 	containers *fakeContainers
 	engines    []string // engines requested from NewContainers
+	pulls      []bool   // pull arguments given to NewContainers
 	env        map[string]string
 	wd         string
 	paths      map[string]bool // binaries found by LookPath
@@ -207,8 +215,9 @@ func newHarness(t *testing.T) *harness {
 		Stderr:    h.stderr,
 		Host:      recordingHost{h.host},
 		HostShell: "bash",
-		NewContainers: func(engine string) (Containers, error) {
+		NewContainers: func(engine string, pull bool) (Containers, error) {
 			h.engines = append(h.engines, engine)
+			h.pulls = append(h.pulls, pull)
 			h.containers.name = engine
 			return h.containers, nil
 		},
@@ -561,6 +570,75 @@ func TestEngineSelection(t *testing.T) {
 	}
 }
 
+func TestEngineFallback(t *testing.T) {
+	h := newHarness(t)
+	h.paths = map[string]bool{"docker": true, "podman": true}
+	h.containers.engineErrs = map[string]error{"docker": errors.New("docker is not available: Cannot connect to the Docker daemon")}
+	expectExit(t, h, h.run("-d", "alpine", "x"), ExitOK)
+	if !slices.Equal(h.engines, []string{"docker", "podman"}) {
+		t.Errorf("engines tried = %v, want docker then podman", h.engines)
+	}
+	if n := len(h.containers.runs); n == 0 {
+		t.Error("nothing ran on the fallback engine")
+	}
+	stderr := h.stderr.String()
+	if !strings.Contains(stderr, "warning:") || !strings.Contains(stderr, "using podman") || !strings.Contains(stderr, "Cannot connect") {
+		t.Errorf("stderr should warn that podman is used and why docker is not:\n%s", stderr)
+	}
+	if n := strings.Count(stderr, "\n"); n != 1 {
+		t.Errorf("warning should be one line, got %d:\n%s", n, stderr)
+	}
+}
+
+func TestEngineFallbackNotNeeded(t *testing.T) {
+	h := newHarness(t)
+	h.paths = map[string]bool{"docker": true, "podman": true}
+	expectExit(t, h, h.run("-d", "alpine", "x"), ExitOK)
+	if !slices.Equal(h.engines, []string{"docker"}) {
+		t.Errorf("engines tried = %v, want only docker", h.engines)
+	}
+	if strings.Contains(h.stderr.String(), "warning") {
+		t.Errorf("no warning expected when docker works:\n%s", h.stderr)
+	}
+}
+
+func TestEngineFallbackAllUnavailable(t *testing.T) {
+	h := newHarness(t)
+	h.paths = map[string]bool{"docker": true, "podman": true}
+	h.containers.engineErrs = map[string]error{
+		"docker": errors.New("docker is not available: Cannot connect to the Docker daemon"),
+		"podman": errors.New("podman is not available: no such socket"),
+	}
+	expectExit(t, h, h.run("-d", "alpine", "x"), ExitRuntime)
+	if !slices.Equal(h.engines, []string{"docker", "podman"}) {
+		t.Errorf("engines tried = %v, want docker then podman", h.engines)
+	}
+	stderr := h.stderr.String()
+	if !strings.Contains(stderr, "Cannot connect") || !strings.Contains(stderr, "no such socket") {
+		t.Errorf("stderr should report both errors:\n%s", stderr)
+	}
+}
+
+func TestEngineNamedIsStrict(t *testing.T) {
+	for name, setup := range map[string]func(h *harness) []string{
+		"flag": func(h *harness) []string { return []string{"-d", "alpine", "--engine", "docker", "x"} },
+		"config": func(h *harness) []string {
+			h.writeConfig(t, `{"engine": "docker"}`)
+			return []string{"-d", "alpine", "x"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.paths = map[string]bool{"docker": true, "podman": true}
+			h.containers.engineErrs = map[string]error{"docker": errors.New("docker is not available: Cannot connect to the Docker daemon")}
+			expectExit(t, h, h.run(setup(h)...), ExitRuntime)
+			if !slices.Equal(h.engines, []string{"docker"}) {
+				t.Errorf("engines tried = %v, want only docker", h.engines)
+			}
+		})
+	}
+}
+
 func TestNoEngineInstalled(t *testing.T) {
 	h := newHarness(t)
 	h.paths = map[string]bool{}
@@ -904,6 +982,26 @@ func TestAutoInstallInUsage(t *testing.T) {
 	h.run("--help")
 	if !strings.Contains(h.stdout.String()+h.stderr.String(), "--no-auto-install") {
 		t.Error("usage should document --no-auto-install")
+	}
+}
+
+func TestPullFlag(t *testing.T) {
+	h := newHarness(t)
+	expectExit(t, h, h.run("-d", "alpine", "true"), ExitOK)
+	if !slices.Equal(h.pulls, []bool{false}) {
+		t.Errorf("pull = %v without --pull, want [false]", h.pulls)
+	}
+
+	h = newHarness(t)
+	expectExit(t, h, h.run("-d", "alpine", "--pull", "true"), ExitOK)
+	if !slices.Equal(h.pulls, []bool{true}) {
+		t.Errorf("pull = %v with --pull, want [true]", h.pulls)
+	}
+
+	h = newHarness(t)
+	h.run("--help")
+	if !strings.Contains(h.stdout.String()+h.stderr.String(), "--pull") {
+		t.Error("usage should document --pull")
 	}
 }
 

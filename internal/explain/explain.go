@@ -193,11 +193,13 @@ var bashisms = map[string]string{
 
 var (
 	reBadInterpreter = regexp.MustCompile(`(\S+): (\S+): bad interpreter`)
-	reEnvMissing     = regexp.MustCompile(`^env: (?:can't execute )?['‘]?([^'’:\s]+)['’]?: No such file`)
+	reWrapperMissing = regexp.MustCompile(`^(?:\S*/)?(?:env|flock|ionice|nice|nohup|setsid|stdbuf|timeout|xargs): (?:can't execute |failed to (?:run command|execute) )?['‘]?([^'’:\s]+)['’]?: No such file`)
 	reWhich          = regexp.MustCompile(`^which: no (\S+) in `)
 	reZshNotFound    = regexp.MustCompile(`command not found: (\S+)`)
 	reCmdNotFound    = regexp.MustCompile(`(\S+): command not found`)
-	reNotFound       = regexp.MustCompile(`(\S+): not found$`)
+	// dash "sh: 1: x", BusyBox "sh: x" / "./s.sh: line 2: x", "sh: 1: exec: x".
+	// Without a line number, only a shell name may come first.
+	reNotFound = regexp.MustCompile(`^(?:(?:\S*/)?(?:ash|bash|dash|ksh|mksh|sh|zsh|exec)|\S+: (?:line )?\d+)(?:: exec)?: (\S+): not found$`)
 	// dash: "sh: 1: set: Illegal option -o pipefail", "sh: 1: exec: -a: not found".
 	reBuiltinOption = regexp.MustCompile(`: \d+: ([a-z]+): (?:Illegal option (-.+)|(-\S+): not found)$`)
 	reBadTrap       = regexp.MustCompile(`^trap: (\S+): bad trap$`)
@@ -206,7 +208,7 @@ var (
 	reUnexpectedOp  = regexp.MustCompile(`\[: .*unexpected operator`)
 	reSyntax        = regexp.MustCompile(`(?i)syntax error:?\s*(.*)$`)
 	reReadOnly      = regexp.MustCompile(`Read-only file system`)
-	rePermission    = regexp.MustCompile(`(\S+): Permission denied`)
+	rePermission    = regexp.MustCompile(`(?:['‘]([^'’]+)['’]|(\S+)): Permission denied`)
 	reNoDirectory   = regexp.MustCompile(`(?:cannot|can't) create (.+): (?:Directory nonexistent|nonexistent directory)$`)
 	reFileOp        = regexp.MustCompile(`(?:cannot access|cannot open|can't open|cannot stat|can't cd to|cannot touch)\s+['‘"]?([^'’":]+?)['’"]?(?::|$)`)
 	reNoSuchFile    = regexp.MustCompile(`([^\s:'‘’]+)['’]?: No such file`)
@@ -224,7 +226,7 @@ func diagnose(line string, c Context, busybox bool) (Reason, bool) {
 	if m := reBadTrap.FindStringSubmatch(line); m != nil {
 		return Reason{KindBashism, fmt.Sprintf("`trap ... %s` is not supported%s", m[1], shellDesc(c))}, true
 	}
-	for _, re := range []*regexp.Regexp{reEnvMissing, reWhich, reZshNotFound, reCmdNotFound, reNotFound} {
+	for _, re := range []*regexp.Regexp{reWrapperMissing, reWhich, reZshNotFound, reCmdNotFound, reNotFound} {
 		if m := re.FindStringSubmatch(line); m != nil {
 			return notFound(m[1], c), true
 		}
@@ -249,7 +251,7 @@ func diagnose(line string, c Context, busybox bool) (Reason, bool) {
 		return Reason{KindReadOnly, "the working directory is mounted read-only in containers; write temporary files under /tmp instead"}, true
 	}
 	if m := rePermission.FindStringSubmatch(line); m != nil {
-		return Reason{KindPermission, fmt.Sprintf("permission denied for `%s`; check its file mode (is it executable?)", m[1])}, true
+		return Reason{KindPermission, fmt.Sprintf("permission denied for `%s`; check its file mode (is it executable?)", m[1]+m[2])}, true
 	}
 	if m := reNoDirectory.FindStringSubmatch(line); m != nil {
 		return missingFile(path.Dir(m[1])), true
@@ -287,7 +289,7 @@ func MissingCommands(ref, got backend.Result) []string {
 			add(path.Base(m[2]))
 			continue
 		}
-		for _, re := range []*regexp.Regexp{reEnvMissing, reWhich, reZshNotFound, reCmdNotFound, reNotFound} {
+		for _, re := range []*regexp.Regexp{reWrapperMissing, reWhich, reZshNotFound, reCmdNotFound, reNotFound} {
 			if m := re.FindStringSubmatch(line); m != nil {
 				add(m[1])
 				break

@@ -63,7 +63,9 @@ func TestCommands(t *testing.T) {
 		{"function definitions", "build() { make all; }\nfunction deploy { rsync -a . h:; }\nbuild; deploy", []string{"make", "rsync"}},
 		{"function defined later", "main; main() { tar cf a b; }", []string{"tar"}},
 		{"function with spaces", "f () (curl x)\nf", []string{"curl"}},
-		{"alias", "alias ll='ls -l'; ll", nil},
+		{"alias", "alias ll='ls -l'; ll", []string{"ls"}},
+		{"alias value", "alias get='curl -fsSL'\nget https://x", []string{"curl"}},
+		{"alias of itself", "alias grep='grep -E'; alias sudo='sudo '; grep x f; sudo make", []string{"grep", "sudo", "make"}},
 		{"wrappers", "env -i PATH=/bin FOO=1 curl x; exec nginx -g x; nohup node app.js & nice -n 5 gzip f; sudo -u root apt-get update", []string{"env", "curl", "nginx", "nohup", "node", "nice", "gzip", "sudo", "apt-get"}},
 		{"command builtin", "command ls; command -p cat f", []string{"ls", "cat"}},
 		{"time", "time make", []string{"make"}},
@@ -285,6 +287,15 @@ func TestWrapperOptionsWithSeparateValues(t *testing.T) {
 		{"timeout --signal=KILL 5 curl", []string{"timeout", "curl"}},
 		{"sudo --user root --group wheel id", []string{"sudo", "id"}},
 		{"env --unset FOO --chdir /tmp jq", []string{"env", "jq"}},
+		// The -S value is the command line env runs.
+		{"env -S 'xz -d' f", []string{"env", "xz"}},
+		{"env --split-string 'xz -d' f", []string{"env", "xz"}},
+		{"env -iS 'xz -d' f", []string{"env", "xz"}},
+		{"env -S'xz -d' f", []string{"env", "xz"}},
+		{"env --split-string='xz -d' f", []string{"env", "xz"}},
+		// An empty -S value leaves the next operand as the command.
+		{"env -S '' xz f", []string{"env", "xz"}},
+		{"env --split-string= xz f", []string{"env", "xz"}},
 		{"nice --adjustment 5 gzip", []string{"nice", "gzip"}},
 		{"xargs --max-args 1 curl", []string{"xargs", "curl"}},
 		{"stdbuf --output L awk 1", []string{"stdbuf", "awk"}},
@@ -336,6 +347,81 @@ func TestCommandsSkipsDoubleBracketTests(t *testing.T) {
 		`[[ -n $(git status) && $(<f) == [[:digit:]]* ]] || tar`: {"git", "tar"},
 		// Unterminated: the rest is still scanned.
 		`[[ -n $a && curl x`: {"curl"},
+	}
+	for script, want := range tests {
+		if got := Commands(script); !slices.Equal(got, want) {
+			t.Errorf("Commands(%q) = %q, want %q", script, got, want)
+		}
+	}
+}
+
+func TestCommandsInEvalAndTrapStrings(t *testing.T) {
+	tests := map[string][]string{
+		`eval 'jq . f'`:                       {"jq"},
+		`eval "curl x; git status"`:           {"curl", "git"},
+		`eval wget x`:                         {"wget"},
+		`eval "$cmd"; date`:                   {"date"},
+		`eval "$(ssh-agent -s)"`:              {"ssh-agent"},
+		`trap 'rm -f "$tmp"' EXIT`:            {"rm"},
+		`trap -- 'pkill -P $$' INT TERM`:      {"pkill"},
+		`cleanup() { rm x; }; trap cleanup 0`: {"rm"},
+		`trap "$handler" EXIT; date`:          {"date"},
+		// Resetting, ignoring or listing traps runs nothing.
+		`trap - EXIT; trap '' INT; trap -p; trap INT`: nil,
+		`trap -p INT TERM; trap -l`:                   nil,
+	}
+	for script, want := range tests {
+		if got := Commands(script); !slices.Equal(got, want) {
+			t.Errorf("Commands(%q) = %q, want %q", script, got, want)
+		}
+	}
+}
+
+func TestCommandsUtilLinuxWrappers(t *testing.T) {
+	tests := map[string][]string{
+		"taskset 03 make":             {"taskset", "make"},
+		"taskset -c 0,1 make":         {"taskset", "make"},
+		"taskset -ac 0 gzip f":        {"taskset", "gzip"},
+		"chrt -o 0 gzip f":            {"chrt", "gzip"},
+		"chrt -f 10 jq .":             {"chrt", "jq"},
+		"chrt -d -T 5 -P 9 0 jq .":    {"chrt", "jq"},
+		"chrt --sched-runtime 5 0 jq": {"chrt", "jq"},
+		"unshare -n curl x":           {"unshare", "curl"},
+		"unshare --mount=/f -r curl":  {"unshare", "curl"},
+		"unshare -S 0 -G 0 curl":      {"unshare", "curl"},
+		"unshare --wd /tmp curl":      {"unshare", "curl"},
+		"unshare --map-user 0 curl":   {"unshare", "curl"},
+		// -p acts on an existing process and runs no command.
+		"taskset -p 700":       {"taskset"},
+		"taskset -p 03 700":    {"taskset"},
+		"taskset -pc 0,3 700":  {"taskset"},
+		"taskset --pid 03 700": {"taskset"},
+		"chrt -p 700":          {"chrt"},
+		"chrt -f --pid 10 700": {"chrt"},
+		"chrt -m":              {"chrt"},
+		// For unshare, -p is the pid namespace.
+		"unshare -p -f curl": {"unshare", "curl"},
+	}
+	for script, want := range tests {
+		if got := Commands(script); !slices.Equal(got, want) {
+			t.Errorf("Commands(%q) = %q, want %q", script, got, want)
+		}
+	}
+}
+
+func TestCommandsFlockCommand(t *testing.T) {
+	tests := map[string][]string{
+		"flock /tmp/l make": {"flock", "make"},
+		// -n (--nonblock) takes no value.
+		"flock -n /tmp/l make":                     {"flock", "make"},
+		"flock -xn /tmp/l make":                    {"flock", "make"},
+		"flock -n /tmp/l -c 'rsync -a src/ dst/'":  {"flock", "rsync"},
+		"flock -w 5 /tmp/l --command 'gzip f; jq'": {"flock", "gzip", "jq"},
+		"flock /tmp/l -c \"$cmd\"; tar xf a":       {"flock", "tar"},
+		// -c is only read right after the lock file.
+		"flock /tmp/l make -c 'curl x'": {"flock", "make"},
+		// A file descriptor alone runs no command.
+		"flock -n 9 || exit 1": {"flock"},
 	}
 	for script, want := range tests {
 		if got := Commands(script); !slices.Equal(got, want) {
