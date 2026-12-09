@@ -408,3 +408,24 @@ func TestCommandsUtilLinuxWrappers(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsFlockCommand(t *testing.T) {
+	tests := map[string][]string{
+		"flock /tmp/l make": {"flock", "make"},
+		// -n (--nonblock) takes no value.
+		"flock -n /tmp/l make":                     {"flock", "make"},
+		"flock -xn /tmp/l make":                    {"flock", "make"},
+		"flock -n /tmp/l -c 'rsync -a src/ dst/'":  {"flock", "rsync"},
+		"flock -w 5 /tmp/l --command 'gzip f; jq'": {"flock", "gzip", "jq"},
+		"flock /tmp/l -c \"$cmd\"; tar xf a":       {"flock", "tar"},
+		// -c is only read right after the lock file.
+		"flock /tmp/l make -c 'curl x'": {"flock", "make"},
+		// A file descriptor alone runs no command.
+		"flock -n 9 || exit 1": {"flock"},
+	}
+	for script, want := range tests {
+		if got := Commands(script); !slices.Equal(got, want) {
+			t.Errorf("Commands(%q) = %q, want %q", script, got, want)
+		}
+	}
+}
